@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
 using DawnOfMan;
@@ -10,7 +10,7 @@ namespace DawnTrainer
     {
         private int storageMultiplier = 1, buildMultiplier = 1, carryMultiplier = 1, transportMultiplier = 1;
         private int craftMultiplier = 1, dryMultiplier = 1, gatherMultiplier = 1, farmMultiplier = 1;
-        private static readonly FieldInfo multiplierSlotDefinition = typeof(Slot).GetField("mSlotDefinition", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static class CapacityBindings { internal static readonly FieldInfo SlotDefinition = typeof(Slot).GetField("mSlotDefinition", BindingFlags.Instance | BindingFlags.NonPublic); }
         private sealed class MultiplierSlotState
         {
             internal SlotDefinition Original, Local;
@@ -61,10 +61,10 @@ namespace DawnTrainer
         public static void PrepareSlot(Slot slot, PhysicalEntityType incoming)
         {
             Trainer trainer = instance;
-            if (trainer == null || slot == null || multiplierSlotDefinition == null) return;
+            if (trainer == null || slot == null || CapacityBindings.SlotDefinition == null) return;
             if (trainer.multiplierSlots.Count == 0 && trainer.storageMultiplier == 1 && trainer.carryMultiplier == 1 && trainer.transportMultiplier == 1) return;
             MultiplierSlotState state;
-            SlotDefinition current = (SlotDefinition)multiplierSlotDefinition.GetValue(slot);
+            SlotDefinition current = (SlotDefinition)CapacityBindings.SlotDefinition.GetValue(slot);
             if (current == null) return;
             if (trainer.multiplierSlots.TryGetValue(slot, out state) && !Object.ReferenceEquals(current, state.Local) && !Object.ReferenceEquals(current, state.Original))
             { trainer.multiplierSlots.Remove(slot); state = null; }
@@ -86,12 +86,12 @@ namespace DawnTrainer
             if (fixedResource != null && !OrdinaryMultiplierResource(fixedResource, human)) factor = 1;
             if (factor <= 1)
             {
-                if (Object.ReferenceEquals(current, state.Local)) multiplierSlotDefinition.SetValue(slot, state.Original);
+                if (Object.ReferenceEquals(current, state.Local)) CapacityBindings.SlotDefinition.SetValue(slot, state.Original);
                 return;
             }
             state.Local.Capacity = ProductionPolicy.ScaledCapacity(state.Original.Capacity, factor);
             // Never multiply Count (the number of native slots), and never mutate the shared type definition.
-            if (!Object.ReferenceEquals(current, state.Local)) multiplierSlotDefinition.SetValue(slot, state.Local);
+            if (!Object.ReferenceEquals(current, state.Local)) CapacityBindings.SlotDefinition.SetValue(slot, state.Local);
         }
 
         public static int CarryPlanSlots(int original, PhysicalEntity owner, SlotType type)
@@ -143,12 +143,20 @@ namespace DawnTrainer
         // The multiplier for a hooked native work state; harvesting is a tree action but farm work.
         private int WorkMultiplier(BeingState state)
         {
-            if (state is BeingStateRepairing || state is BeingStateRecycling) return buildMultiplier;
-            if (state is BeingStateCrafting) return craftMultiplier;
-            if (state is BeingStateHarvesting || state is BeingStatePlanting || state is BeingStatePlowing || state is BeingStateMilking ||
-                state is BeingStateShearing || state is BeingStateTaming || state is BeingStateButchering || state is BeingStateSlaughtering) return farmMultiplier;
-            if (state is BeingStateTreeAction || state is BeingStateMining || state is BeingStateMiningUnderground || state is BeingStateGatheringProp ||
-                state is BeingStateGatheringDetail || state is BeingStateExtractingMud || state is BeingStateExtractingWater || state is BeingStateFishing) return gatherMultiplier;
+            // Resolve state names at runtime so a removed optional state does not
+            // make the shared work hook fail to JIT for every other work group.
+            for (Type type = state == null ? null : state.GetType(); type != null; type = type.BaseType) {
+                switch (type.FullName) {
+                    case "DawnOfMan.BeingStateRepairing": case "DawnOfMan.BeingStateRecycling": return buildMultiplier;
+                    case "DawnOfMan.BeingStateCrafting": return craftMultiplier;
+                    case "DawnOfMan.BeingStateHarvesting": case "DawnOfMan.BeingStatePlanting": case "DawnOfMan.BeingStatePlowing":
+                    case "DawnOfMan.BeingStateMilking": case "DawnOfMan.BeingStateShearing": case "DawnOfMan.BeingStateTaming":
+                    case "DawnOfMan.BeingStateButchering": case "DawnOfMan.BeingStateSlaughtering": return farmMultiplier;
+                    case "DawnOfMan.BeingStateTreeAction": case "DawnOfMan.BeingStateMining": case "DawnOfMan.BeingStateMiningUnderground":
+                    case "DawnOfMan.BeingStateGatheringProp": case "DawnOfMan.BeingStateGatheringDetail": case "DawnOfMan.BeingStateExtractingMud":
+                    case "DawnOfMan.BeingStateExtractingWater": case "DawnOfMan.BeingStateFishing": return gatherMultiplier;
+                }
+            }
             return 1;
         }
 
@@ -173,10 +181,10 @@ namespace DawnTrainer
 
         private void RestoreMultiplierSlots()
         {
-            if (multiplierSlotDefinition != null)
+            if (multiplierSlots.Count > 0 && CapacityBindings.SlotDefinition != null)
                 foreach (KeyValuePair<Slot, MultiplierSlotState> pair in multiplierSlots)
-                    if (Object.ReferenceEquals(multiplierSlotDefinition.GetValue(pair.Key), pair.Value.Local))
-                        multiplierSlotDefinition.SetValue(pair.Key, pair.Value.Original);
+                    if (Object.ReferenceEquals(CapacityBindings.SlotDefinition.GetValue(pair.Key), pair.Value.Local))
+                        CapacityBindings.SlotDefinition.SetValue(pair.Key, pair.Value.Original);
             multiplierSlots.Clear();
         }
 

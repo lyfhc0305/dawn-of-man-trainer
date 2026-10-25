@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
 using DawnOfMan;
@@ -77,7 +77,7 @@ namespace DawnTrainer
                     Human child = MultiplierTestHuman(Age.Young, origin + new Vector3(53, 0, 20));
                     Human old = MultiplierTestHuman(Age.Old, origin + new Vector3(54, 0, 20));
                     Slot cargo = MultiplierTestCargo(adult), oldCargo = MultiplierTestCargo(old), childCargo = MultiplierTestCargo(child);
-                    SlotDefinition definition = (SlotDefinition)multiplierSlotDefinition.GetValue(cargo);
+                    SlotDefinition definition = (SlotDefinition)CapacityBindings.SlotDefinition.GetValue(cargo);
                     int adultTotal = MultiplierTestTotal(adult), originalSlots = adult.getSlotCount();
                     int originalCapacity = definition.Capacity, originalDefinitionCount = definition.Count;
                     int oldCapacity = oldCargo.getCapacity(), childCapacity = childCargo.getCapacity();
@@ -85,7 +85,7 @@ namespace DawnTrainer
                     List<int> storageCapacities = new List<int>();
                     for (int i = 0; i < storage.getSlotCount(); i++)
                     {
-                        SlotDefinition d = (SlotDefinition)multiplierSlotDefinition.GetValue(storage.getSlot(i));
+                        SlotDefinition d = (SlotDefinition)CapacityBindings.SlotDefinition.GetValue(storage.getSlot(i));
                         storageDefs.Add(d); storageCapacities.Add(d.Capacity);
                     }
                     List<int> visibleCapacities = new List<int>(), nonStorageCapacities = new List<int>();
@@ -96,7 +96,7 @@ namespace DawnTrainer
                         "multiplier adult cargo scales capacity only");
                     check(oldCargo.getCapacity() == ProductionPolicy.ScaledCapacity(oldCapacity, 3) && childCargo.getCapacity() == childCapacity,
                         "multiplier elderly cargo scales and children keep native capacity");
-                    check(definition.Capacity == originalCapacity && definition.Count == originalDefinitionCount && !System.Object.ReferenceEquals(multiplierSlotDefinition.GetValue(cargo), definition),
+                    check(definition.Capacity == originalCapacity && definition.Count == originalDefinitionCount && !System.Object.ReferenceEquals(CapacityBindings.SlotDefinition.GetValue(cargo), definition),
                         "multiplier per-slot clone preserves shared definition capacity and Count");
                     bool storageScaled = storage.hasAnyFlag(EntityFlags.Storage) && !storage.hasAnyFlag(EntityFlags.VisibleStorage);
                     for (int i = 0; i < storage.getSlotCount(); i++)
@@ -116,7 +116,7 @@ namespace DawnTrainer
                     {
                         Slot slot = adult.getSlot(i);
                         if (slot.getSlotType() != SlotType.Tool && slot.getSlotType() != SlotType.Clothing) continue;
-                        equipmentSlots++; SlotDefinition d = (SlotDefinition)multiplierSlotDefinition.GetValue(slot);
+                        equipmentSlots++; SlotDefinition d = (SlotDefinition)CapacityBindings.SlotDefinition.GetValue(slot);
                         equipment &= slot.getCapacity() == d.Capacity && !multiplierSlots.ContainsKey(slot);
                     }
                     check(equipment && equipmentSlots > 0, "multiplier dedicated tool and clothing slots remain native");
@@ -171,7 +171,7 @@ namespace DawnTrainer
                     check(storageMultiplier == 1 && carryMultiplier == 1 && transportMultiplier == 1 && buildMultiplier == 1 && multiplierSlots.Count == 0 &&
                         craftMultiplier == 1 && dryMultiplier == 1 && gatherMultiplier == 1 && farmMultiplier == 1,
                         "multiplier world clear resets all eight controls and discards recorded definitions");
-                    check(adult.getContainedAmount(light) == storedBefore && System.Object.ReferenceEquals(multiplierSlotDefinition.GetValue(cargo), definition),
+                    check(adult.getContainedAmount(light) == storedBefore && System.Object.ReferenceEquals(CapacityBindings.SlotDefinition.GetValue(cargo), definition),
                         "multiplier reset restores original definition identity without losing over-capacity cargo");
                 }, check);
 

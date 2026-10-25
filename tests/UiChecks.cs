@@ -142,6 +142,9 @@ internal static class UiChecks
             UiItem item = new UiItem { Id = cells[1], Name = cells[2], Categories = Int32.Parse(cells[3]), Image = cells[4] };
             (cells[0] == "resource" ? m.Resources : m.Animals).Add(item);
         }
+        string[] deposits = { "flint", "copper_ore", "tin_ore", "iron_ore" }, depositNames = { "燧石矿", "铜矿", "锡矿", "铁矿" };
+        for (int i = 0; i < deposits.Length; i++) m.Deposits.Add(new UiItem { Id = deposits[i], Name = depositNames[i] });
+        m.SelectedDeposit = "flint";
         m.ResourceCount = m.Resources.Count; m.AnimalCount = m.Animals.Count; return m;
     }
 
@@ -149,6 +152,8 @@ internal static class UiChecks
     {
         GeometryChecks(Model(catalog)); NavigationChecks(Model(catalog)); CatalogChecks(Model(catalog)); FeatureUiChecks(Model(catalog));
         PackQuantityChecks(Model(catalog)); MultiplierUiChecks(Model(catalog));
+        TerrainUiChecks(Model(catalog));
+        CompatibilityUiChecks(Model(catalog));
     }
 
     private static bool InWindow(CheckCanvas c, UiModel m)
@@ -169,7 +174,7 @@ internal static class UiChecks
     {
         string[] names = { "home", "targets", "spawn", "world", "efficiency", "settings", "help" };
         for (int page = 0; page <= TrainerView.PageHelp; page++)
-        for (int tab = 0; tab < (page == TrainerView.PageSpawn ? 3 : page == TrainerView.PageTargets ? 2 : 1); tab++)
+        for (int tab = 0; tab < (page == TrainerView.PageSpawn ? 4 : page == TrainerView.PageTargets ? 2 : 1); tab++)
         {
             model.Page = page; model.SpawnTab = page == TrainerView.PageSpawn ? tab : 0; model.TargetTab = page == TrainerView.PageTargets ? tab : 0;
             string label = names[page] + (page == TrainerView.PageSpawn || page == TrainerView.PageTargets ? " tab " + tab : "");
@@ -195,7 +200,7 @@ internal static class UiChecks
         }
         model.Preferences.Collapsed = false;
         model.Page = TrainerView.PageSettings;
-        using (CheckCanvas c = Render(model)) Check(c.Texts.Any(t => t.Text.Contains("Dawn of Man 1.8.3")) && !c.Texts.Any(t => t.Text.Contains("1.8.4")) && c.Texts.Any(t => t.Text.Contains("v2.1.1")), "settings show the supplied game version and the trainer version");
+        using (CheckCanvas c = Render(model)) Check(c.Texts.Any(t => t.Text.Contains("Dawn of Man 1.8.3")) && !c.Texts.Any(t => t.Text.Contains("1.8.4")) && c.Texts.Any(t => t.Text.Contains("v2.2.0")), "settings show the supplied game version and the trainer version");
         model.Page = TrainerView.PageHelp;
         using (CheckCanvas c = Render(model))
         {
@@ -541,8 +546,8 @@ internal static class UiChecks
 
     private static void MultiplierUiChecks(UiModel model)
     {
-        Check(model.Version == "2.1.1" && model.StorageMultiplier == 1 && model.BuildMultiplier == 1 && model.CarryMultiplier == 1 && model.TransportMultiplier == 1 &&
-            model.CraftMultiplier == 1 && model.DryMultiplier == 1 && model.GatherMultiplier == 1 && model.FarmMultiplier == 1 && model.EfficiencyTab == 0, "eight integer multipliers start at 1x on the speed tab in version 2.1.1");
+        Check(model.Version == "2.2.0" && model.StorageMultiplier == 1 && model.BuildMultiplier == 1 && model.CarryMultiplier == 1 && model.TransportMultiplier == 1 &&
+            model.CraftMultiplier == 1 && model.DryMultiplier == 1 && model.GatherMultiplier == 1 && model.FarmMultiplier == 1 && model.EfficiencyTab == 0, "eight integer multipliers start at 1x on the speed tab in version 2.2.0");
         model.Page = TrainerView.PageEfficiency;
         // Speed tab first (index 0-4), then capacity tab (5-7).
         string[] keys = { "build", "craft", "dry", "gather", "farm", "storage", "carry", "transport" }; int[] maximums = { 20, 20, 20, 20, 20, 10, 10, 10 };
@@ -621,6 +626,46 @@ internal static class UiChecks
         model.Ready = true; model.Action = null; model.EfficiencyTab = 0;
     }
 
+    private static void CompatibilityUiChecks(UiModel model)
+    {
+        var actions=new List<string>();model.Action=(a,v)=>actions.Add(a+":"+v);
+        model.Page=TrainerView.PageTargets;model.TargetTab=0;
+        model.CompatibilityIssues["rescue"]="rescue interface changed";
+        using(CheckCanvas c=Render(model,"rescue.health")) Check(actions.Count==0 && !HitOf(c,"rescue.health").Enabled && HitOf(c,"kill").Enabled && c.Texts.Any(t=>t.Text=="暂不可用"),"unavailable rescue is labelled and disabled while independent target actions stay usable");
+        model.CompatibilityIssues.Clear();
+        using(CheckCanvas c=Render(model,"rescue.health")) Check(actions.SequenceEqual(new[]{"rescue.health:"}) && HitOf(c,"rescue.health").Enabled,"healthy compatibility restores the original control and dispatch");
+        actions.Clear();model.Page=TrainerView.PageSpawn;model.SpawnTab=3;model.TerrainPointSet=true;
+        model.CompatibilityIssues["terrain"]="terrain interface changed";
+        using(CheckCanvas c=Render(model,"terrain.add")) Check(actions.Count==0 && !HitOf(c,"terrain.add").Enabled && !HitOf(c,"terrain.pick").Enabled,"terrain compatibility stops both selection and addition before dispatch");
+        model.Page=TrainerView.PageEfficiency;model.EfficiencyTab=0;model.GatherMultiplier=7;
+        model.CompatibilityIssues["gather_speed"]="gather interface changed";
+        using(CheckCanvas c=Render(model,"multiplier.gather.plus")) Check(actions.Count==0 && model.GatherMultiplier==7 && c.Texts.Any(t=>t.Text.Contains("暂不可用：此项游戏接口")),"unavailable multiplier preserves its value and displays an individual explanation");
+        model.Page=TrainerView.PageWorld;model.CompatibilityIssues["weather"]="weather interface changed";
+        using(CheckCanvas c=Render(model,"weather.1")) Check(actions.Count==0 && c.Hits.Where(h=>h.Id.StartsWith("weather.")).All(h=>!h.Enabled) && HitOf(c,"speed.pause").Enabled,"weather failure disables every weather tile while speed remains usable");
+        model.CompatibilityIssues["speed"]="speed interface changed";
+        using(CheckCanvas c=Render(model,"prefs.autopause")) Check(!HitOf(c,"prefs.autopause").Enabled && c.Hits.Where(h=>h.Id.StartsWith("speed.")).All(h=>!h.Enabled),"unavailable speed also disables automatic panel pause");
+    }
+
+    private static void TerrainUiChecks(UiModel model)
+    {
+        List<string> actions = new List<string>(); model.Action = (a, v) => actions.Add(a + ":" + v);
+        model.Page = TrainerView.PageSpawn; model.SpawnTab = 3;
+        using (CheckCanvas c = Render(model, "terrain.add")) Check(actions.Count == 0 && !HitOf(c, "terrain.add").Enabled, "terrain add requires an explicitly chosen map point");
+        using (CheckCanvas c = Render(model, "terrain.pick")) Check(actions.SequenceEqual(new[] { "terrain.pick:" }), "terrain point picking dispatches its own action");
+        model.TerrainPointSet = true; model.TerrainPosition = "已选位置：100，200"; actions.Clear();
+        using (CheckCanvas c = Render(model, "terrain.add")) Check(actions.SequenceEqual(new[] { "terrain.add:" }), "valid terrain point adds a deposit without using loose-resource generation");
+        model.TerrainPicking = true; actions.Clear();
+        using (CheckCanvas c = Render(model, "terrain.add")) Check(actions.Count == 0 && c.Texts.Any(t => t.Text.Contains("Esc 取消")), "terrain picking disables add and explains cancellation");
+        model.TerrainIssue = "游戏已暂停，请先继续游戏再点选位置";
+        using (CheckCanvas c = Render(model)) Check(c.Texts.Any(t => t.Text.Contains("游戏已暂停")), "paused terrain picking displays the reason instead of only cancellation instructions");
+        model.TerrainIssue = "请先关闭游戏菜单，再点选地图位置";
+        using (CheckCanvas c = Render(model)) Check(c.Texts.Any(t => t.Text.Contains("关闭游戏菜单")), "terrain picking explains why a menu blocks the map click");
+        model.TerrainPicking = false; model.TerrainIssue = "这里有建筑或物品，请选择空地";
+        using (CheckCanvas c = Render(model, "terrain.add")) Check(actions.Count == 0 && !HitOf(c, "terrain.add").Enabled, "blocked terrain point cannot be added");
+        model.Ready = false;
+        using (CheckCanvas c = Render(model)) Check(HitOf(c, "terrain.add") == null && HitOf(c, "terrain.pick") == null, "terrain controls are unavailable outside a world");
+    }
+
     // Named states rendered by every exporter, so Windows PNGs and SVG previews show the same screens.
     internal static List<KeyValuePair<string, UiModel>> PreviewStates(string catalog)
     {
@@ -637,6 +682,7 @@ internal static class UiChecks
         add("04-生成-资源", m => { m.Page = TrainerView.PageSpawn; m.Quantity = "50"; m.ShowSuccess = true; m.CompletedName = "浆果"; m.CompletedCount = 50; m.Status = "已添加 浆果 × 50"; m.Preferences.Favorites.Add("raw_meat"); m.Preferences.Favorites.Add("grain"); });
         add("05-生成-动物", m => { m.Page = TrainerView.PageSpawn; m.SpawnTab = 1; });
         add("06-生成-物资包", m => { m.Page = TrainerView.PageSpawn; m.SpawnTab = 2; });
+        add("06b-生成-地形资源", m => { m.Page = TrainerView.PageSpawn; m.SpawnTab = 3; m.TerrainPointSet = true; m.TerrainPosition = "已选位置：1024.0，1168.0"; });
         add("07-世界控制", m => m.Page = TrainerView.PageWorld);
         add("08-效率倍率", m => { m.Page = TrainerView.PageEfficiency; m.CraftMultiplier = 4; m.GatherMultiplier = 3; m.Status = "采集速度已设为 3×"; });
         add("08b-效率倍率-容量", m => { m.Page = TrainerView.PageEfficiency; m.EfficiencyTab = 1; m.Status = "仓储容量已设为 5×"; });

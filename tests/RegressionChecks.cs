@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -63,6 +63,8 @@ internal static class RegressionChecks
     }
     private static bool Calls(MethodDefinition method, string type, string name)
     { return Calls(method).Any(m => m.DeclaringType.FullName == type && m.Name == name); }
+    private static bool References(MethodDefinition method,string type,string name)
+    { return method.Body.Instructions.Select(i=>i.Operand as MethodReference).Any(m=>m!=null && m.DeclaringType.FullName==type && m.Name==name); }
     private static int Integer(Instruction instruction)
     {
         if (instruction.OpCode == OpCodes.Ldc_I4 || instruction.OpCode == OpCodes.Ldc_I4_S) return Convert.ToInt32(instruction.Operand);
@@ -94,7 +96,7 @@ internal static class RegressionChecks
                 && Calls(hotkeys, "DawnOfMan.TimeManager", "isRealPaused")
                 && Calls(hotkeys, "MadrugaShared.GuiManager", "anyModalPanels")
                 && Calls(hotkeys, "UnityEngine.GUIUtility", "get_keyboardControl"), "compiled runtime supplies all input-context guards");
-            Check(Calls(trainer.Methods.Single(m => m.Name == "Tick"), "DawnTrainer.Trainer", "HandleHotkeys"), "compiled frame dispatch uses guarded handler");
+            Check(Calls(trainer.Methods.Single(m=>m.Name=="Tick"),"DawnTrainer.Trainer","SafeModel") && References(trainer.Methods.Single(m => m.Name == "Tick"), "DawnTrainer.Trainer", "HandleHotkeys"), "compiled frame dispatch uses isolated guarded handler");
             TypeDefinition keyCode = core.MainModule.GetType("UnityEngine.KeyCode");
             int f8 = Convert.ToInt32(keyCode.Fields.Single(f => f.Name == "F8").Constant);
             int f10 = Convert.ToInt32(keyCode.Fields.Single(f => f.Name == "F10").Constant);
@@ -130,7 +132,12 @@ internal static class RegressionChecks
                 MethodDefinition method = installed.MainModule.GetType(parts[0]).Methods.Single(m => m.Name == parts[1]);
                 Check(Calls(method, "DawnTrainer.Trainer", "BlockInput"), "installed input gate intact: " + gate);
             }
-            Check((string)trainer.Fields.Single(f => f.Name == "Version").Constant == "2.1.1", "shipping version is 2.1.1");
+            Check((string)trainer.Fields.Single(f => f.Name == "Version").Constant == "2.2.0", "shipping version is 2.2.0");
+            TypeDefinition terrain = installed.MainModule.GetType("DawnOfMan.TerrainManager");
+            Check(terrain.NestedTypes.Single(t => t.Name == "SaveState").Fields.Any(f => f.Name == "DawnTrainerDepositsV1" && f.FieldType.FullName == "System.String"), "terrain save includes the versioned added-deposit field");
+            Check(Calls(terrain.Methods.Single(m => m.Name == "initEnd"), "DawnTrainer.Trainer", "RestoreTerrainDeposits") &&
+                Calls(terrain.Methods.Single(m => m.Name == "serialize"), "DawnTrainer.Trainer", "SaveTerrainDeposits") &&
+                Calls(terrain.Methods.Single(m => m.Name == "serialize"), "DawnTrainer.Trainer", "NativeTerrainMinables"), "installed terrain hooks restore before tasks load and keep custom deltas separate");
             Check(Calls(trainer.Methods.Single(m=>m.Name=="Tick"),"DawnTrainer.FeaturePolicy","PanelKey")&&Calls(trainer.Methods.Single(m=>m.Name=="Tick"),"DawnTrainer.FeaturePolicy","EscapeEndsTyping"),"runtime F11, Shift+F11 and Esc use the tested panel key policy");
             Check(Calls(trainer.Methods.Single(m=>m.Name=="TameSelected"),"DawnOfMan.EntityManager","morphBeing")&&Calls(trainer.Methods.Single(m=>m.Name=="TameSelected"),"DawnOfMan.KnowledgeManager","onNewResidentAnimal"),"taming uses native species conversion and resident notification");
             Check(Calls(trainer.Methods.Single(m=>m.Name=="CanTame"),"DawnOfMan.ContextAction","doable"),"taming preserves native capture eligibility checks");
@@ -146,7 +153,7 @@ internal static class RegressionChecks
             Check(!Calls(trainer.Methods.Single(m=>m.Name=="OnGUI"),"UnityEngine.Matrix4x4","Scale")&&Calls(trainer.Methods.Single(m=>m.Name=="OnGUI"),"DawnTrainer.FeaturePolicy","DrawerScale"),"panel text is drawn at screen resolution instead of scaled by GUI.matrix");
             Check(Calls(trainer.Methods.Single(m=>m.Name=="OnGUI"),"DawnTrainer.FeaturePolicy","DockPosition")&&Calls(trainer.Methods.Single(m=>m.Name=="DrawInterfaceWindow"),"DawnTrainer.TrainerView","DragArea"),"runtime docks the drawer by policy and drags only by its title bar");
             Check(!Calls(trainer.Methods.Single(m=>m.Name=="Reset"),"DawnTrainer.Trainer","SetSpeed")&&Calls(trainer.Methods.Single(m=>m.Name=="Reset"),"DawnTrainer.OverlayPauseState","ResetSpeed")&&Calls(trainer.Methods.Single(m=>m.Name=="SyncOverlayPause"),"DawnTrainer.OverlayPauseState","ResumeReset"),"runtime reset uses deferred menu-safe speed restoration");
-            Check(Calls(trainer.Methods.Single(m=>m.Name=="Tick"),"DawnTrainer.Trainer","ObserveKillConfirmation")&&Calls(trainer.Methods.Single(m=>m.Name=="OnUiAction"),"DawnTrainer.Trainer","CancelKillConfirmation"),"kill confirmation observes selection changes every frame and cancels on navigation");
+            Check(Calls(trainer.Methods.Single(m=>m.Name=="Tick"),"DawnTrainer.Trainer","SafeModel")&&References(trainer.Methods.Single(m=>m.Name=="Tick"),"DawnTrainer.Trainer","ObserveKillConfirmation")&&Calls(trainer.Methods.Single(m=>m.Name=="DispatchUiAction"),"DawnTrainer.Trainer","CancelKillConfirmation"),"kill confirmation observes selection changes through an isolated frame callback and cancels on navigation");
             foreach(string action in new[]{"CompleteSelected","KillSelected","SelectedVillagers","UpdateUiModel"})
                 Check(Calls(trainer.Methods.Single(m=>m.Name==action),"DawnTrainer.Trainer","SelectionSnapshot"),"runtime action uses filtered selection snapshot: "+action);
             Check(Calls(trainer.Methods.Single(m=>m.Name=="CanComplete"),"DawnOfMan.Buildable","isBeingRecycled")&&Calls(trainer.Methods.Single(m=>m.Name=="Valid"),"DawnOfMan.EntityManager","isPendingDestruction"),"construction and selection reject recycling and pending destruction");
