@@ -344,8 +344,9 @@ internal static class InstallerChecks
             AddMethod(module, camera, "update", false); AddMethod(module, camera, "fixedUpdate", false);
             AddMethod(module, AddType(module, "MadrugaShared.GuiManager"), "onEvent", false);
             TypeDefinition stat = AddType(module, "DawnOfMan.Stat");
-            AddMethod(module, stat, "decay", true); AddMethod(module, stat, "setValue", false, module.TypeSystem.Single);
+            AddMethod(module, stat, "decay", true, module.TypeSystem.Single); AddMethod(module, stat, "setValue", false, module.TypeSystem.Single);
             BuildMultiplierGame(module);
+            BuildTerrainGame(module);
             game.Write(original);
         }
         originalHash = Hash(original);
@@ -362,11 +363,33 @@ internal static class InstallerChecks
                 AddMethod(module, trainer, "BlockInput", true);
                 AddMethod(module, trainer, "IsLocked", true, module.ImportReference(game.MainModule.GetType("DawnOfMan.Stat")));
                 BuildMultiplierHooks(module, game.MainModule, trainer);
+                TypeReference terrain = module.ImportReference(game.MainModule.GetType("DawnOfMan.TerrainManager"));
+                AddMethod(module, trainer, "RestoreTerrainDeposits", false, terrain);
+                AddMethod(module, trainer, "SaveTerrainDeposits", false, terrain);
+                TypeReference list = module.ImportReference(game.MainModule.GetType("DawnOfMan.PropModelHelper").Methods.Single(m => m.Name == "getModifiedMinables").ReturnType);
+                MethodDefinition filter = new MethodDefinition("NativeTerrainMinables", MethodAttributes.Public, list);
+                filter.Parameters.Add(new ParameterDefinition(list)); filter.Parameters.Add(new ParameterDefinition(terrain));
+                Body(filter, Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ret)); trainer.Methods.Add(filter);
                 foreach (MethodDefinition method in trainer.Methods) { method.IsStatic = true; method.HasThis = false; }
                 mod.Write(Path.Combine(bundle, "DawnOfManTrainer.dll"));
             }
         }
         Configure(bundle1);
+    }
+
+    private static void BuildTerrainGame(ModuleDefinition module)
+    {
+        TypeDefinition terrain = AddType(module, "DawnOfMan.TerrainManager");
+        TypeDefinition state = new TypeDefinition("", "SaveState", TypeAttributes.NestedPrivate, module.TypeSystem.Object); terrain.NestedTypes.Add(state);
+        AddField(terrain, "mSaveState", state, FieldAttributes.Private);
+        AddMethod(module, terrain, "initEnd", true);
+        TypeDefinition serializer = AddType(module, "MadrugaShared.Serializer"), serializerState = AddType(module, "MadrugaShared.SerializerState");
+        TypeDefinition minable = AddType(module, "DawnOfMan.Minable"), helper = AddType(module, "DawnOfMan.PropModelHelper");
+        GenericInstanceType list = new GenericInstanceType(module.ImportReference(typeof(List<>))); list.GenericArguments.Add(minable);
+        MethodDefinition getModified = new MethodDefinition("getModifiedMinables", MethodAttributes.Public, list); helper.Methods.Add(getModified);
+        Body(getModified, Instruction.Create(OpCodes.Ldnull), Instruction.Create(OpCodes.Ret));
+        MethodDefinition save = AddMethod(module, terrain, "serialize", false, serializer, serializerState);
+        Body(save, Instruction.Create(OpCodes.Ldnull), Instruction.Create(OpCodes.Callvirt, getModified), Instruction.Create(OpCodes.Pop), Instruction.Create(OpCodes.Ret));
     }
 
     private static void CheckInstalled(Fixture fixture, string bundle, string label)
@@ -533,6 +556,29 @@ internal static class InstallerChecks
         Installer.TestStep = delegate(string name) { if (name == "recovered") throw new IOException("Stop after completed recovery"); };
         int result = Run(rollback, bundle2); Installer.TestStep = null;
         Check(result == 1 && rollback.Snapshot() == before && !Directory.Exists(rollback.Transaction), "second recovery still has intact snapshots and restores all targets");
+    }
+
+    private static bool BranchesFit(ModuleDefinition module)
+    {
+        foreach (MethodDefinition method in module.Types.SelectMany(type => type.Methods))
+        {
+            if (!method.HasBody) continue;
+            foreach (Instruction instruction in method.Body.Instructions)
+            {
+                if (instruction.OpCode.OperandType == OperandType.InlineSwitch)
+                {
+                    Instruction[] arms = instruction.Operand as Instruction[];
+                    if (arms == null || arms.Any(arm => arm == null)) return false;
+                    continue;
+                }
+                if (instruction.OpCode.OperandType != OperandType.ShortInlineBrTarget && instruction.OpCode.OperandType != OperandType.InlineBrTarget) continue;
+                Instruction target = instruction.Operand as Instruction;
+                if (target == null) return false;
+                int delta = target.Offset - (instruction.Offset + instruction.GetSize());
+                if (instruction.OpCode.OperandType == OperandType.ShortInlineBrTarget && (delta < -128 || delta > 127)) return false;
+            }
+        }
+        return true;
     }
 
     private static string MethodShape(MethodDefinition method)
@@ -745,17 +791,24 @@ internal static class InstallerChecks
                 })).ToArray();
                 MethodReference[] calls = hooked.SelectMany(method => method.Body.Instructions).Select(instruction => instruction.Operand as MethodReference)
                     .Where(call => call != null && call.DeclaringType.FullName == "DawnTrainer.Trainer").ToArray();
-                Check(hooked.Length == 35 && calls.Length == 39 && calls.Select(call => call.Name).Distinct().Count() == 11 &&
+                Check(hooked.Length == 37 && calls.Length == 42 && calls.Select(call => call.Name).Distinct().Count() == 14 &&
                     calls.Count(call => call.Name == "PrepareSlot") == 4 && calls.Count(call => call.Name == "ResourceCarrySlots") == 4 &&
                     calls.Count(call => call.Name == "ResourceCarrySpace") == 1 && calls.Count(call => call.Name == "NonnegativeSpace") == 1 && calls.Count(call => call.Name == "ScaleBuildWork") == 1 &&
                     calls.Count(call => call.Name == "ScaleWork") == 19 && calls.Count(call => call.Name == "ScaleDryWork") == 1,
-                    phase + " has exactly 11 hook entries, 35 game methods and 39 calls without stacking");
+                    phase + " has exactly 14 hook entries, 37 game methods and 42 calls without stacking");
+                MethodDefinition crafting = game.MainModule.GetType("DawnOfMan.BeingStateCrafting").Methods.Single(method => method.Name == "tick");
+                Instruction craftedJump = crafting.Body.Instructions.Single(instruction => instruction.OpCode.FlowControl == FlowControl.Cond_Branch);
+                Instruction craftedRet = crafting.Body.Instructions.Last();
+                int craftedDelta = craftedRet.Offset - (craftedJump.Offset + craftedJump.GetSize());
+                Check(craftedJump.OpCode == OpCodes.Brtrue && Object.ReferenceEquals(craftedJump.Operand, craftedRet) && craftedDelta > 127,
+                    phase + " widens the crafting skip branch that the progress hook pushes past a short offset");
+                Check(BranchesFit(game.MainModule), phase + " writes every branch onto an instruction its encoding can reach");
                 foreach (string name in new[] { "DawnOfMan.PhysicalEntity", "DawnOfMan.AiRuleGoGetDeadBody", "DawnOfMan.AiRuleTaskGetTool" })
                     foreach (MethodDefinition method in clean.MainModule.GetType(name).Methods.Where(method => method.HasBody))
                         Check(MethodShape(game.MainModule.GetType(name).Methods.Single(candidate => candidate.Name == method.Name)) == MethodShape(method), phase + " preserves native " + name + "." + method.Name);
             }
             Check(ExecuteHooks(fixture) == 0, phase + " executes every new hook and preserves body/equipment/native queries");
-            Check(Run(fixture, bundle, "--verify") == 0 && output.Contains("11 个挂接入口、35 个游戏方法、39 处挂接调用"), phase + " verify reports actual hook counts");
+            Check(Run(fixture, bundle, "--verify") == 0 && output.Contains("14 个挂接入口、37 个游戏方法、42 处挂接调用"), phase + " verify reports actual hook counts");
         }
 
         Fixture brokenBranch = new Fixture("broken-crafting-branch");
@@ -823,8 +876,8 @@ internal static class InstallerChecks
             { mutations[index](changed.MainModule); changed.Write(incompatible.Assembly); }
             string accepted = Hash(incompatible.Assembly), before = incompatible.Snapshot();
             Installer.TestOriginalHash = delegate(string hash) { return hash == accepted; };
-            Check(Run(incompatible, bundle1) == 1 && incompatible.Snapshot() == before && !File.Exists(incompatible.Backup) && !Directory.Exists(incompatible.Transaction),
-                "incompatible " + labels[index] + " rejects before backup or game writes");
+            Check(Run(incompatible, bundle1) == 0 && output.Contains("该项暂不可用") && File.Exists(incompatible.Backup) && !Directory.Exists(incompatible.Transaction),
+                "incompatible " + labels[index] + " disables its feature while installing the remaining hooks");
             Configure(bundle1);
         }
 
@@ -839,7 +892,7 @@ internal static class InstallerChecks
         }
         string multiHash = Hash(multipleReturns.Assembly); Installer.TestOriginalHash = delegate(string hash) { return hash == multiHash; };
         Check(Run(multipleReturns, bundle1) == 0 && ExecuteHooks(multipleReturns) == 0, "every native getSpaceLeft return is clamped, including branch and switch paths");
-        Check(Run(multipleReturns, bundle1, "--verify") == 0 && output.Contains("11 个挂接入口、35 个游戏方法、40 处挂接调用"), "verify derives call count from all injected returns");
+        Check(Run(multipleReturns, bundle1, "--verify") == 0 && output.Contains("14 个挂接入口、37 个游戏方法、43 处挂接调用"), "verify derives call count from all injected returns");
         Configure(bundle1);
     }
 

@@ -6,7 +6,7 @@ using System.Text;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
-internal static class Installer
+internal static partial class Installer
 {
     private static readonly string[] OriginalHashes =
     {
@@ -54,7 +54,12 @@ internal static class Installer
     { return File.Exists(manifest) && File.ReadAllLines(manifest).Any(line => line.Trim() == hash); }
 
     private static MethodDefinition Method(ModuleDefinition module, string type, string method)
-    { return module.GetType(type).Methods.Single(m => m.Name == method); }
+    {
+        TypeDefinition owner=module.GetType(type);
+        MethodDefinition[] matches=owner==null?new MethodDefinition[0]:owner.Methods.Where(m=>m.Name==method).ToArray();
+        if(matches.Length!=1)throw new InvalidOperationException("游戏接口未匹配："+type+"."+method);
+        return matches[0];
+    }
 
     private static MethodDefinition CheckedMethod(ModuleDefinition module, string type, string name, string returns, params string[] parameters)
     {
@@ -109,6 +114,7 @@ internal static class Installer
 
     private static void Gate(MethodDefinition method, MethodReference hook)
     {
+        if(!method.HasBody || method.ReturnType.FullName!="System.Void")throw new InvalidOperationException("游戏输入接口结构已改变："+method.FullName);
         ILProcessor il = method.Body.GetILProcessor(); Instruction original = method.Body.Instructions[0];
         il.InsertBefore(original, il.Create(OpCodes.Call, hook));
         il.InsertBefore(original, il.Create(OpCodes.Brfalse, original));
@@ -141,6 +147,23 @@ internal static class Installer
             case Code.Blt_Un_S: instruction.OpCode = OpCodes.Blt_Un; break;
             case Code.Bne_Un_S: instruction.OpCode = OpCodes.Bne_Un; break;
             case Code.Leave_S: instruction.OpCode = OpCodes.Leave; break;
+        }
+    }
+
+    // Cecil writes a short branch as one signed byte and drops the rest. Inserting the
+    // 12-byte progress hook pushes BeingStateCrafting.tick's brfalse.s from +122 to +134,
+    // and Mono then rejects the wrapped target ffffff90. Widen every patched method after
+    // editing, before the assembly is written. One pass is enough: nothing short remains.
+    private static void ExpandPatchedBranches(ModuleDefinition module)
+    {
+        foreach (MethodDefinition method in module.Types.SelectMany(type => type.Methods))
+        {
+            if (!method.HasBody || !method.Body.Instructions.Any(instruction =>
+            {
+                MethodReference reference = instruction.Operand as MethodReference;
+                return reference != null && reference.DeclaringType.FullName == "DawnTrainer.Trainer";
+            })) continue;
+            foreach (Instruction instruction in method.Body.Instructions) ExpandBranch(instruction);
         }
     }
 
@@ -179,13 +202,12 @@ internal static class Installer
         foreach (Instruction call in calls) { call.OpCode = OpCodes.Call; call.Operand = hook; }
     }
 
-    private static void MultiplierHooks(ModuleDefinition module, ModuleDefinition mod)
+    private static void CapacityHooks(ModuleDefinition module, ModuleDefinition mod)
     {
         MethodReference prepare = Hook(module, mod, "PrepareSlot", "System.Void", "DawnOfMan.Slot", "DawnOfMan.PhysicalEntityType");
         MethodReference plan = Hook(module, mod, "ResourceCarrySlots", "System.Int32", "DawnOfMan.PhysicalEntity", "DawnOfMan.SlotType");
         MethodReference space = Hook(module, mod, "ResourceCarrySpace", "System.Boolean", "DawnOfMan.PhysicalEntity", "DawnOfMan.SlotType");
         MethodReference nonnegative = Hook(module, mod, "NonnegativeSpace", "System.Int32", "System.Int32");
-        MethodReference scale = Hook(module, mod, "ScaleBuildWork", "System.Single", "System.Single", "DawnOfMan.PhysicalEntity", "DawnOfMan.Buildable");
         TypeDefinition definition = module.GetType("DawnOfMan.SlotDefinition"), slotType = module.GetType("DawnOfMan.SlotType");
         FieldDefinition slotDefinition = CheckedField(module, "DawnOfMan.Slot", "mSlotDefinition", "DawnOfMan.SlotDefinition");
         FieldDefinition capacity = CheckedField(module, "DawnOfMan.SlotDefinition", "Capacity", "System.Int32");
@@ -200,6 +222,17 @@ internal static class Installer
         MethodDefinition canStore = CheckedMethod(module, "DawnOfMan.Slot", "canStoreEntity", "System.Boolean", "DawnOfMan.PhysicalEntityType");
         MethodDefinition countSlots = CheckedMethod(module, "DawnOfMan.PhysicalEntity", "countEmptySlots", "System.Int32", "DawnOfMan.SlotType");
         MethodDefinition anySpace = CheckedMethod(module, "DawnOfMan.PhysicalEntity", "anyEmptySlots", "System.Boolean", "DawnOfMan.SlotType");
+
+        PrepareSlot(getCapacity, prepare, false); PrepareSlot(isFull, prepare, false); PrepareSlot(getSpaceLeft, prepare, false); PrepareSlot(canStore, prepare, true);
+        TransformReturns(getSpaceLeft, nonnegative);
+        ResourceCalls(CheckedMethod(module, "DawnOfMan.AiRuleGoGetResourceToStore", "run", "System.Boolean", "DawnOfMan.Being"), countSlots, plan, 2);
+        ResourceCalls(CheckedMethod(module, "DawnOfMan.AiRuleTaskGetResource", "run", "System.Boolean", "DawnOfMan.Being"), countSlots, plan, 2);
+        ResourceCalls(CheckedMethod(module, "DawnOfMan.AiRuleTaskGetResource", "canPerform", "System.Boolean", "DawnOfMan.Human"), anySpace, space, 1);
+    }
+
+    private static void BuildSpeedHooks(ModuleDefinition module, ModuleDefinition mod)
+    {
+        MethodReference scale = Hook(module, mod, "ScaleBuildWork", "System.Single", "System.Single", "DawnOfMan.PhysicalEntity", "DawnOfMan.Buildable");
         MethodDefinition build = CheckedMethod(module, "DawnOfMan.BeingStateBuilding", "increaseBuildingOperation", "System.Void", "System.Single");
         MethodDefinition getBuildable = CheckedMethod(module, "DawnOfMan.BeingStateBuildableOperation", "getBuildable", "DawnOfMan.Buildable");
         FieldDefinition being = CheckedField(module, "DawnOfMan.BeingState", "mBeing", "DawnOfMan.Being");
@@ -210,17 +243,11 @@ internal static class Installer
             !DerivesFrom(module, "DawnOfMan.Buildable", "DawnOfMan.PhysicalEntity"))
             throw new Exception("建造状态继承或访问结构不匹配，未修改任何游戏文件。");
 
-        PrepareSlot(getCapacity, prepare, false); PrepareSlot(isFull, prepare, false); PrepareSlot(getSpaceLeft, prepare, false); PrepareSlot(canStore, prepare, true);
-        TransformReturns(getSpaceLeft, nonnegative);
-        ResourceCalls(CheckedMethod(module, "DawnOfMan.AiRuleGoGetResourceToStore", "run", "System.Boolean", "DawnOfMan.Being"), countSlots, plan, 2);
-        ResourceCalls(CheckedMethod(module, "DawnOfMan.AiRuleTaskGetResource", "run", "System.Boolean", "DawnOfMan.Being"), countSlots, plan, 2);
-        ResourceCalls(CheckedMethod(module, "DawnOfMan.AiRuleTaskGetResource", "canPerform", "System.Boolean", "DawnOfMan.Human"), anySpace, space, 1);
         ILProcessor il = build.Body.GetILProcessor(); Instruction original = build.Body.Instructions[0];
         il.InsertBefore(original, il.Create(OpCodes.Ldarg_1));
         il.InsertBefore(original, il.Create(OpCodes.Ldarg_0)); il.InsertBefore(original, il.Create(OpCodes.Ldfld, being));
         il.InsertBefore(original, il.Create(OpCodes.Ldarg_0)); il.InsertBefore(original, il.Create(OpCodes.Call, getBuildable));
         il.InsertBefore(original, il.Create(OpCodes.Call, scale)); il.InsertBefore(original, il.Create(OpCodes.Starg, build.Parameters[0]));
-        WorkHooks(module, mod, being);
     }
 
     // Native work progress driven by a timeStep argument: type, method, return type, then the
@@ -297,20 +324,28 @@ internal static class Installer
         }
     }
 
-    private static void WorkHooks(ModuleDefinition module, ModuleDefinition mod, FieldDefinition being)
+    private static void WorkGroupHooks(ModuleDefinition module, ModuleDefinition mod, string group)
     {
+        FieldDefinition being = CheckedField(module, "DawnOfMan.BeingState", "mBeing", "DawnOfMan.Being");
         MethodReference work = Hook(module, mod, "ScaleWork", "System.Single", "System.Single", "DawnOfMan.BeingState", "DawnOfMan.Being");
         MethodReference dry = Hook(module, mod, "ScaleDryWork", "System.Single", "System.Single", "DawnOfMan.Structure");
-        MethodDefinition[] methods = WorkSteps.Select(step => CheckedMethod(module, step[0], step[1], step[2], "System.Single")).ToArray();
-        MethodDefinition laborless = CheckedMethod(module, "DawnOfMan.CraftQueue", "updateLaborlessCraftingProgress", "System.Boolean", "System.Single");
-        FieldDefinition rack = CheckedField(module, "DawnOfMan.CraftQueue", "mStructure", "DawnOfMan.Structure");
-        if (WorkSteps.Any(step => !DerivesFrom(module, step[0], "DawnOfMan.BeingState")))
-            throw new Exception("工作状态继承结构不匹配，未修改任何游戏文件。");
-        for (int index = 0; index < methods.Length; index++)
-            foreach (string target in WorkSteps[index].Skip(3))
-                ScaleStep(methods[index], target, Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_0),
+        for (int index = 0; index < WorkSteps.Length; index++)
+        {
+            string actual = index < 2 ? "build_speed_extra" : index == 2 ? "craft_speed" : index < 11 ? "gather_speed" : "farm_speed";
+            if (actual != group) continue;
+            string[] step = WorkSteps[index];
+            if (!DerivesFrom(module, step[0], "DawnOfMan.BeingState")) throw new Exception("工作状态继承结构不匹配：" + step[0]);
+            MethodDefinition method = CheckedMethod(module, step[0], step[1], step[2], "System.Single");
+            foreach (string target in step.Skip(3))
+                ScaleStep(method, target, Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_0),
                     Instruction.Create(OpCodes.Ldfld, being), Instruction.Create(OpCodes.Call, work));
-        ScaleStep(laborless, "CraftQueue::increaseRecipeCraftingProgress", Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldfld, rack), Instruction.Create(OpCodes.Call, dry));
+        }
+        if (group == "dry_speed")
+        {
+            MethodDefinition laborless = CheckedMethod(module, "DawnOfMan.CraftQueue", "updateLaborlessCraftingProgress", "System.Boolean", "System.Single");
+            FieldDefinition rack = CheckedField(module, "DawnOfMan.CraftQueue", "mStructure", "DawnOfMan.Structure");
+            ScaleStep(laborless, "CraftQueue::increaseRecipeCraftingProgress", Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldfld, rack), Instruction.Create(OpCodes.Call, dry));
+        }
     }
 
     private static string HookSummary(ModuleDefinition module)
@@ -325,25 +360,53 @@ internal static class Installer
         return calls.Select(reference => reference.Name).Distinct().Count() + " 个挂接入口、" + methods.Length + " 个游戏方法、" + calls.Length + " 处挂接调用";
     }
 
-    private static void Patch(ModuleDefinition module, ModuleDefinition mod)
+    private static void TerrainHooks(ModuleDefinition module, ModuleDefinition mod)
+    {
+        const string terrainType = "DawnOfMan.TerrainManager";
+        CheckedField(module, terrainType, "mSaveState", terrainType + "/SaveState");
+        TypeDefinition saveState = module.GetType(terrainType).NestedTypes.Single(t => t.Name == "SaveState");
+        if (saveState.Fields.Any(f => f.Name == "DawnTrainerDepositsV1")) throw new Exception("游戏矿点存档字段已存在，请从原文件备份重新安装。");
+        saveState.Fields.Add(new FieldDefinition("DawnTrainerDepositsV1", FieldAttributes.Public, module.TypeSystem.String));
+        MethodDefinition init = CheckedMethod(module, terrainType, "initEnd", "System.Boolean");
+        MethodDefinition save = CheckedMethod(module, terrainType, "serialize", "System.Void", "MadrugaShared.Serializer", "MadrugaShared.SerializerState");
+        MethodReference restoreHook = Hook(module, mod, "RestoreTerrainDeposits", "System.Void", terrainType);
+        MethodReference saveHook = Hook(module, mod, "SaveTerrainDeposits", "System.Void", terrainType);
+        foreach (var pair in new[] { new { Method = init, Hook = restoreHook }, new { Method = save, Hook = saveHook } })
+        {
+            ILProcessor il = pair.Method.Body.GetILProcessor(); Instruction first = pair.Method.Body.Instructions[0];
+            il.InsertBefore(first, il.Create(OpCodes.Ldarg_0)); il.InsertBefore(first, il.Create(OpCodes.Call, pair.Hook));
+        }
+        MethodReference filter = Hook(module, mod, "NativeTerrainMinables", "System.Collections.Generic.List`1<DawnOfMan.Minable>", "System.Collections.Generic.List`1<DawnOfMan.Minable>", terrainType);
+        Instruction[] calls = save.Body.Instructions.Where(i => i.Operand is MethodReference &&
+            ((MethodReference)i.Operand).DeclaringType.FullName == "DawnOfMan.PropModelHelper" && ((MethodReference)i.Operand).Name == "getModifiedMinables").ToArray();
+        if (calls.Length != 1) throw new Exception("游戏矿点保存流程不匹配，未修改任何游戏文件。");
+        ILProcessor saveIl = save.Body.GetILProcessor();
+        Instruction owner = saveIl.Create(OpCodes.Ldarg_0); saveIl.InsertAfter(calls[0], owner); saveIl.InsertAfter(owner, saveIl.Create(OpCodes.Call, filter));
+    }
+
+    private static void PatchCore(ModuleDefinition module, ModuleDefinition mod)
     {
         MethodReference bootstrap = Hook(module, mod, "Bootstrap", "System.Void"), frame = Hook(module, mod, "Frame", "System.Void");
         MethodReference blockInput = Hook(module, mod, "BlockInput", "System.Boolean"), isLocked = Hook(module, mod, "IsLocked", "System.Boolean", "DawnOfMan.Stat");
-        Prefix(Method(module, "DawnOfMan.GameBehaviour", "Start"), bootstrap);
-        Prefix(Method(module, "DawnOfMan.GameBehaviour", "Update"), frame);
+        Prefix(CheckedMethod(module, "DawnOfMan.GameBehaviour", "Start", "System.Void"), bootstrap);
+        Prefix(CheckedMethod(module, "DawnOfMan.GameBehaviour", "Update", "System.Void"), frame);
         Gate(Method(module, "DawnOfMan.GameGuiManager", "updateInput"), blockInput);
         Gate(Method(module, "DawnOfMan.GameGuiManager", "updateSpeedInputs"), blockInput);
         Gate(Method(module, "DawnOfMan.CameraModeInteractive", "update"), blockInput);
         Gate(Method(module, "DawnOfMan.CameraModeInteractive", "fixedUpdate"), blockInput);
         Gate(Method(module, "MadrugaShared.GuiManager", "onEvent"), blockInput);
-        MethodDefinition decay = Method(module, "DawnOfMan.Stat", "decay");
+    }
+
+    private static void StatHooks(ModuleDefinition module, ModuleDefinition mod)
+    {
+        MethodReference isLocked = Hook(module, mod, "IsLocked", "System.Boolean", "DawnOfMan.Stat");
+        MethodDefinition decay = CheckedMethod(module, "DawnOfMan.Stat", "decay", "System.Boolean", "System.Single");
         ILProcessor il = decay.Body.GetILProcessor(); Instruction original = decay.Body.Instructions[0];
         il.InsertBefore(original, il.Create(OpCodes.Ldarg_0)); il.InsertBefore(original, il.Create(OpCodes.Call, isLocked));
         il.InsertBefore(original, il.Create(OpCodes.Brfalse, original));
         il.InsertBefore(original, il.Create(OpCodes.Ldarg_0)); il.InsertBefore(original, il.Create(OpCodes.Ldc_R4, 1f));
         il.InsertBefore(original, il.Create(OpCodes.Call, Method(module, "DawnOfMan.Stat", "setValue")));
         il.InsertBefore(original, il.Create(OpCodes.Ldc_I4_0)); il.InsertBefore(original, il.Create(OpCodes.Ret));
-        MultiplierHooks(module, mod);
     }
 
     private sealed class TransactionFile
@@ -552,20 +615,21 @@ internal static class Installer
             if (!File.Exists(assembly)) throw new Exception("找不到游戏程序集，请指定 DawnOfMan 游戏目录。");
             string currentHash = Hash(assembly);
             string backupHash = FileHash(backup);
-            bool backupValid = backupHash != "-" && IsOriginal(backupHash);
+            bool backupValid = OriginalFile(backup, backupHash);
+            bool currentOriginal = OriginalFile(assembly, currentHash);
             if (uninstall)
             {
                 if (!backupValid) throw new Exception("未找到匹配的原文件备份，未执行卸载。");
-                if (!IsOriginal(currentHash) && !Recorded(manifest, currentHash)) throw new Exception("游戏文件在安装后发生变化，已停止还原以保护当前文件。");
+                if (!currentOriginal && !Recorded(manifest, currentHash)) throw new Exception("游戏文件在安装后发生变化，已停止还原以保护当前文件。");
                 if (!verify)
-                    ApplyTransaction(managed, state, new[] { backup, null, null }, currentHash, backupHash, "-");
+                    ApplyTransaction(managed, state, new[] { currentOriginal ? assembly : backup, null, null }, currentHash, currentOriginal ? currentHash : backupHash, "-");
                 Console.WriteLine(verify ? "卸载条件校验通过；未修改游戏文件。" : "卸载成功：游戏原文件已恢复，备份继续保留。"); return 0;
             }
-            bool installed = !IsOriginal(currentHash);
+            bool installed = !currentOriginal;
             if (installed && (!Recorded(manifest, currentHash) || !backupValid))
-                throw new Exception("程序集与适配的 1.8.3 / 1.8.4 原版不一致，未修改任何游戏文件。");
+                throw new Exception("游戏程序集无法识别，或含有未记录的修改，未修改任何游戏文件。");
             if (!installed && File.Exists(backup) && !backupValid) throw new Exception("现有备份校验失败，请先保留并检查该备份。");
-            if (!installed && backupValid && backupHash != currentHash)
+            if (!installed && backupValid && backupHash != currentHash && !StructuralOriginal(backup))
                 throw new Exception("现有原版备份属于另一游戏版本，请先保留并移走旧备份后重试；未覆盖该备份。");
             string bundle = bundleDirectory ?? AppDomain.CurrentDomain.BaseDirectory;
 #if INSTALLER_TESTS
@@ -585,9 +649,10 @@ internal static class Installer
                 Patch(gameAssembly.MainModule, modAssembly.MainModule);
                 if (verify)
                 {
-                    Console.WriteLine((installed ? "安装状态、原文件备份和 " : "适配检查通过：1.8.3 / 1.8.4 原版，") + HookSummary(gameAssembly.MainModule) + " 校验通过；未修改游戏文件。");
+                    Console.WriteLine((installed ? "安装状态、原文件备份和 " : "游戏结构适配检查通过，") + HookSummary(gameAssembly.MainModule) + " 校验通过；未修改游戏文件。");
                     return 0;
                 }
+                ExpandPatchedBranches(gameAssembly.MainModule);
                 string staged = Path.Combine(state, ".assembly-" + Guid.NewGuid().ToString("N") + ".tmp");
                 string stagedManifest = Path.Combine(state, ".manifest-" + Guid.NewGuid().ToString("N") + ".tmp");
                 try
@@ -600,14 +665,20 @@ internal static class Installer
                     }
                     string patchedHash = Hash(staged);
                     WriteDurable(stagedManifest, patchedHash);
-                    if (!File.Exists(backup))
+                    if (!File.Exists(backup) || (!installed && backupHash != currentHash))
                     {
                         string candidate = Path.Combine(state, ".original-" + Guid.NewGuid().ToString("N") + ".tmp");
                         try
                         {
                             CopyDurable(assembly, candidate);
-                            if (Hash(candidate) != currentHash || !IsOriginal(currentHash)) throw new IOException("原版备份校验失败，已停止操作。");
-                            File.Move(candidate, backup); // Never replace an existing original backup.
+                            if (Hash(candidate) != currentHash || !OriginalFile(assembly,currentHash)) throw new IOException("原版备份校验失败，已停止操作。");
+                            if (File.Exists(backup)) {
+                                string archive = backup + "." + backupHash;
+                                if (!File.Exists(archive)) CopyDurable(backup,archive);
+                                if (FileHash(archive) != backupHash) throw new IOException("旧版原文件保留校验失败");
+                                File.Replace(candidate,backup,null);
+                            } else File.Move(candidate, backup);
+                            backupHash = currentHash; backupValid = true;
                         }
                         finally { if (File.Exists(candidate)) File.Delete(candidate); }
                     }

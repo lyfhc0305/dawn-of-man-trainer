@@ -38,6 +38,7 @@ namespace DawnTrainer
                 visible=false;SyncOverlayPause();check(blocked&&time.isRealPaused(),"runtime speed actions do not release native real pause");time.unpause();
             },check);
             preferences.AutoPause=false;visible=false;overlayPause.Clear();autoPauseRequested=false;time.setTimeScale(0);
+            TestGroup("terrain deposits", delegate { TerrainIntegrationChecks(check); }, check);
             TestGroup("reset and confirmation regression",delegate
             {
                 time.setTimeScale(8);time.realPause();Reset();

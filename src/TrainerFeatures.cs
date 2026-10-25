@@ -248,18 +248,48 @@ namespace DawnTrainer
             if (!WorldReady()) return;
             if (overlayPause.Owns) ui.Speed = overlayPause.Desired;
             if (ui.Busy) { ui.Done = batchDone; ui.Total = batchTotal; ui.TaskName = batchLabel; }
+            SafeModel("invite.migrant", UpdateVisitorModel);
+            List<PhysicalEntity> selected = SelectionSnapshot();
+            SafeModel("rescue.health", delegate { UpdateRescueModel(selected); });
+            SafeModel("repair.building", delegate { UpdateRepairModel(selected); });
+            SafeModel("tame", delegate { UpdateTameModel(selected); });
+            SafeModel("supply.building", delegate { List<SpawnJob> ignored; ui.Materials.AddRange(MissingMaterials(selected, out ignored)); });
+        }
+        private void SafeModel(string key, Action read)
+        {
+            if (TrainerCompatibility.Issue(key) != null) return;
+            try { read(); }
+            catch (Exception error) {
+                if (!TrainerCompatibility.RecordFailure(key,error)) throw;
+                if (key.StartsWith("spawn.",StringComparison.Ordinal)) { jobs.Clear(); lastSpawnUntil=0; Report(new InvalidOperationException("此项游戏接口已改变，已停止后续生成")); }
+            }
+        }
+        private void UpdateVisitorModel()
+        {
             ui.HousingFree = Math.Max(0, manager.getHumanCapacity() - manager.getAliveResidentCount() - manager.getPregnantHumanCount());
             ui.MigrantCount = CountVisitors<Migrant>(); ui.TraderCount = CountVisitors<Trader>();
-            float[] sums = new float[7]; int[] counts = new int[7]; List<PhysicalEntity> selected = SelectionSnapshot();
+        }
+        private void UpdateRescueModel(List<PhysicalEntity> selected)
+        {
+            float[] sums = new float[7]; int[] counts = new int[7];
             foreach (PhysicalEntity e in selected)
             {
                 if (CanRescue(e)) { ui.RescueTargets++; Stat[] stats = BeingStats((Being)e); for (int i = 0; i < 7; i++) if (stats[i] != null) { sums[i] += stats[i].getValue(); counts[i]++; } }
-                if (CanRepair(e)) ui.RepairTargets++;
-                if (CanRestoreResource(e)) ui.ResourceRepairTargets++;
-                string reason; if (CanTame(e, out reason)) ui.TameTargets++; else if (e is Animal && !String.IsNullOrEmpty(reason)) ui.TameReason = reason;
             }
             for (int i = 0; i < 7; i++) if (counts[i] > 0) ui.TargetStats[i] = sums[i] / counts[i];
-            List<SpawnJob> ignored; ui.Materials.AddRange(MissingMaterials(selected, out ignored));
+        }
+        private void UpdateRepairModel(List<PhysicalEntity> selected)
+        {
+            foreach (PhysicalEntity e in selected) {
+                if (CanRepair(e)) ui.RepairTargets++;
+                if (CanRestoreResource(e)) ui.ResourceRepairTargets++;
+            }
+        }
+        private void UpdateTameModel(List<PhysicalEntity> selected)
+        {
+            foreach (PhysicalEntity e in selected) {
+                string reason; if (CanTame(e, out reason)) ui.TameTargets++; else if (e is Animal && !String.IsNullOrEmpty(reason)) ui.TameReason = reason;
+            }
         }
         private bool FeatureUiAction(string action, string value)
         {

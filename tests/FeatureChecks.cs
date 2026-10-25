@@ -7,6 +7,16 @@ internal static class FeatureChecks
 {
     internal static void Run(Action<bool,string> check)
     {
+        TerrainChecks(check);
+        TrainerCompatibility.Configure("terrain=terrain interface changed\nknowledge=knowledge interface changed\nweather=weather interface changed");
+        check(TrainerCompatibility.Issue("terrain.add") != null && TrainerCompatibility.Issue("deposit.refill") != null && TrainerCompatibility.Issue("knowledge.add") != null && TrainerCompatibility.Issue("weather.1")!=null,"compatibility reasons reach every action and indexed control in their feature");
+        check(TrainerCompatibility.Issue("rescue.health") == null && TrainerCompatibility.Issue("spawn.resource") == null,"one unavailable feature leaves independent actions available");
+        bool refused=false;try{TrainerCompatibility.Require("terrain.add");}catch(InvalidOperationException){refused=true;}
+        check(refused,"unavailable action is rejected before it can execute");
+        check(!TrainerCompatibility.RecordFailure("rescue.health",new InvalidOperationException("no selection")) && TrainerCompatibility.Issue("rescue.health")==null,"ordinary selection failures do not disable a feature");
+        check(TrainerCompatibility.RecordFailure("rescue.health",new MissingMethodException("updated API")) && TrainerCompatibility.Issue("rescue.all")!=null && TrainerCompatibility.Issue("repair.building")==null,"runtime interface failures disable only the affected feature group");
+        TrainerCompatibility.Configure("");
+        check(TrainerCompatibility.Snapshot().Count==0,"a fresh compatibility check clears stale unavailable states");
         check(ProductionPolicy.ValidMultiplier(1,10)&&ProductionPolicy.ValidMultiplier(10,10)&&ProductionPolicy.ValidMultiplier(20,20),"multipliers accept integral minimum and maximum values");
         check(!ProductionPolicy.ValidMultiplier(0,10)&&!ProductionPolicy.ValidMultiplier(-1,10)&&!ProductionPolicy.ValidMultiplier(11,10),"multipliers reject values below 1 or above their supported range");
         check(ProductionPolicy.ScaledCapacity(3,1)==3&&ProductionPolicy.ScaledCapacity(3,10)==30,"capacity multiplier preserves 1x and scales actual per-slot capacity");
@@ -127,6 +137,26 @@ internal static class FeatureChecks
         check(FeaturePolicy.ShortcutError("Delete",0,keys,reserved)!=null,"duplicate trainer shortcuts are rejected");
         check(FeaturePolicy.ShortcutError("F8",0,keys,reserved)!=null&&FeaturePolicy.ShortcutError("W",0,keys,reserved)!=null,"reserved and game-bound keys are rejected");
         check(FeaturePolicy.ShortcutError("Mouse0",0,keys,reserved)!=null&&FeaturePolicy.ShortcutError("LeftShift",0,keys,reserved)!=null,"mouse and modifier-only bindings are rejected");
+    }
+    private static void TerrainChecks(Action<bool,string> check)
+    {
+        check(TerrainDepositData.Deserialize(null, 500).Count == 0, "existing saves without terrain metadata remain supported");
+        TerrainDepositRecord r = new TerrainDepositRecord { Index = 500, Prototype = "flint|燧石", Variant = 1, X = 1024.125f, Y = 32, Z = 768, NY = 1, Amount = 38, State = 0 };
+        List<TerrainDepositRecord> list = new List<TerrainDepositRecord> { r };
+        System.Globalization.CultureInfo oldCulture = System.Threading.Thread.CurrentThread.CurrentCulture;
+        string saved;
+        try { System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("fr-FR"); saved = TerrainDepositData.Serialize(list); }
+        finally { System.Threading.Thread.CurrentThread.CurrentCulture = oldCulture; }
+        TerrainDepositRecord loaded = TerrainDepositData.Deserialize(saved, 500)[0];
+        check(loaded.Prototype == r.Prototype && loaded.X == r.X && loaded.Amount == 38 && loaded.Variant == 1, "terrain save preserves coordinates and Unicode identifiers across regional number formats");
+        check(Throws(delegate { TerrainDepositData.Deserialize(saved, 499); }), "terrain restore rejects indices from a different generated map");
+        r.X = Single.NaN;
+        check(Throws(delegate { TerrainDepositData.Deserialize(TerrainDepositData.Serialize(list), 500); }), "terrain restore rejects nonfinite positions");
+        r.X = 1024; r.Amount = -1;
+        check(Throws(delegate { TerrainDepositData.Deserialize(TerrainDepositData.Serialize(list), 500); }), "terrain restore rejects negative resource amounts");
+        r.Amount = 0; r.State = 3;
+        check(TerrainDepositData.Deserialize(TerrainDepositData.Serialize(list), 500)[0].State == 3, "exhausted mine state is preserved instead of replenished on load");
+        check(Throws(delegate { TerrainDepositData.Deserialize("2\n", 500); }) && Throws(delegate { TerrainDepositData.Deserialize("1\nbroken", 500); }), "terrain restore rejects unsupported or truncated metadata");
     }
     private static bool Near(float a,float b){return Math.Abs(a-b)<.001f;}
     private static bool Throws(Action action){try{action();return false;}catch(InvalidOperationException){return true;}catch(InvalidDataException){return true;}}

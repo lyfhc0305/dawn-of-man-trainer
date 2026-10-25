@@ -6,6 +6,46 @@ using System.Text;
 
 namespace DawnTrainer
 {
+    public static class TrainerCompatibility
+    {
+        private static readonly Dictionary<string,string> issues = new Dictionary<string,string>(StringComparer.Ordinal);
+        public static void Configure(string manifest)
+        {
+            issues.Clear();
+            foreach (string row in (manifest ?? "").Split('\n')) { int split = row.IndexOf('='); if (split > 0) issues[row.Substring(0,split)] = row.Substring(split+1); }
+        }
+        public static Dictionary<string,string> Snapshot() { return new Dictionary<string,string>(issues); }
+        public static string Feature(string action)
+        {
+            if (action.StartsWith("terrain.", StringComparison.Ordinal) || action.StartsWith("deposit.", StringComparison.Ordinal)) return "terrain";
+            if (action.StartsWith("lock.", StringComparison.Ordinal) || action == "stats.all" || action == "domestic") return "locks";
+            if (action.StartsWith("multiplier.", StringComparison.Ordinal)) {
+                string[] parts = action.Split('.'); string kind = parts.Length > 1 ? parts[1] : "";
+                return kind == "storage" || kind == "carry" || kind == "transport" ? "capacity" : kind + "_speed";
+            }
+            if (action == "pause" || action == "prefs.autopause" || action.StartsWith("speed", StringComparison.Ordinal)) return "speed";
+            if (action.StartsWith("weather.",StringComparison.Ordinal)) return "weather";
+            if (action.StartsWith("rescue.", StringComparison.Ordinal)) return "rescue";
+            if (action.StartsWith("repair.", StringComparison.Ordinal)) return "repair";
+            if (action.StartsWith("invite.", StringComparison.Ordinal)) return "visitors";
+            if (action == "pack.execute" || action == "spawn.resource") return "spawn.resource";
+            if (action.StartsWith("knowledge", StringComparison.Ordinal)) return "knowledge";
+            if (action.StartsWith("complete", StringComparison.Ordinal)) return "complete";
+            if (action.StartsWith("kill", StringComparison.Ordinal)) return "kill";
+            return action;
+        }
+        public static string Issue(string action)
+        { string reason; return issues.TryGetValue(Feature(action), out reason) ? reason : null; }
+        public static void Require(string action)
+        { string reason = Issue(action); if (reason != null) throw new InvalidOperationException("本项暂不可用：" + reason); }
+        public static bool RecordFailure(string action, Exception error)
+        {
+            Exception cause = error.GetBaseException();
+            if (!(cause is MissingMemberException) && !(cause is TypeLoadException) && !(cause is InvalidProgramException) && !(cause is BadImageFormatException)) return false;
+            issues[Feature(action)] = "游戏接口已改变：" + cause.Message; return true;
+        }
+    }
+
     internal sealed class SupplyLine
     {
         internal string Id = "", Quantity = "10";

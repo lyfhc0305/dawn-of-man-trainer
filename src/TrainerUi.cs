@@ -43,6 +43,7 @@ namespace DawnTrainer
         private void UpdateUiModel()
         {
             bool ready = WorldReady();
+            ui.CompatibilityIssues = TrainerCompatibility.Snapshot();
             if (uiCatalogManager != manager)
             {
                 uiCatalogManager = manager; ui.Resources.Clear(); ui.Animals.Clear(); uiResources.Clear(); uiAnimals.Clear();
@@ -64,18 +65,20 @@ namespace DawnTrainer
             ui.Busy = jobs.Count > 0; ui.Done = ui.Total = 0; ui.TaskName = "";
             ui.CompletedName = lastSpawnName; ui.CompletedCount = lastSpawnCount;
             ui.ShowSuccess = lastSpawnUntil > Time.realtimeSinceStartup && !ui.Busy;
+            if (TrainerCompatibility.Issue("terrain.pick") == null) UpdateTerrainModel(ready);
+            else { ui.Deposits.Clear(); ui.TerrainIssue = "本项暂不可用：" + TrainerCompatibility.Issue("terrain.pick"); }
             ui.SelectionCount = ui.BuildTargets = ui.KillTargets = 0; ui.SelectionName = ""; ui.KillVillagers = null; selectionSignature = "";
             if (ready)
             {
-                ui.Speed = TransientSingleton<TimeManager>.CurrentInstance.getTimeScale();
-                ui.Knowledge = TransientSingleton<KnowledgeManager>.CurrentInstance.getKnowledgeAmount();
-                ui.Weather = (int)TransientSingleton<TerrainManager>.CurrentInstance.getWeather();
+                SafeModel("speed", UpdateSpeedRead);
+                SafeModel("knowledge", UpdateKnowledgeRead);
+                SafeModel("weather", UpdateWeatherRead);
                 List<PhysicalEntity> selected = SelectionSnapshot(); ui.SelectionCount = selected.Count;
                 if(ui.SelectionCount > 0) ui.SelectionName = selected[0].getName();
                 foreach (PhysicalEntity entity in selected)
                 {
-                    if (CanComplete(entity)) ui.BuildTargets++;
-                    if (CanKill(entity)) ui.KillTargets++;
+                    if (TrainerCompatibility.Issue("complete") == null && CanComplete(entity)) ui.BuildTargets++;
+                    if (TrainerCompatibility.Issue("kill") == null && CanKill(entity)) ui.KillTargets++;
                 }
                 ui.KillVillagers = SelectedVillagers(); selectionSignature = SelectionSignature();
             }
@@ -85,6 +88,12 @@ namespace DawnTrainer
             UpdateFeatureModel();
         }
 
+        private void UpdateSpeedRead() { ui.Speed = TransientSingleton<TimeManager>.CurrentInstance.getTimeScale(); }
+        private void UpdateKnowledgeRead() { ui.Knowledge = TransientSingleton<KnowledgeManager>.CurrentInstance.getKnowledgeAmount(); }
+        private void UpdateWeatherRead() { ui.Weather = (int)TransientSingleton<TerrainManager>.CurrentInstance.getWeather(); }
+        private void ChangeWeather(int index)
+        { TransientSingleton<SeasonManager>.CurrentInstance.setWeather((Weather)index); Notify("天气已切换为" + new string[] { "晴朗", "降雨", "降雪", "雷暴", "暴风雪" }[index]); }
+
         private void ApplyUiModel()
         {
             page = ui.Page; search = ui.Search; category = ui.Category; spawnLocation = ui.Location; age = ui.Age; gender = ui.Gender;
@@ -93,12 +102,21 @@ namespace DawnTrainer
             resourceScroll.y = ui.ResourceScroll; animalScroll.y = ui.AnimalScroll;
             if (ui.SelectedResource != null) selectedResource = resources.Find(t => t.getId() == ui.SelectedResource);
             if (ui.SelectedAnimal != null) selectedAnimal = animals.Find(t => t.getId() == ui.SelectedAnimal);
+            selectedDeposit = ui.SelectedDeposit;
         }
 
         private void OnUiAction(string action, string value)
         {
-            if (action == "close") { visible = false; CancelKillConfirmation(); inputBlockedUntilFrame = Time.frameCount + 1; GUI.FocusControl(null); return; }
-            if (action == "page") { CancelKillConfirmation(); GUI.FocusControl(null); return; }
+            string previous = featureContext; featureContext = action;
+            try { RunFeature(action, delegate { DispatchUiAction(action,value); }); }
+            catch (Exception error) { Report(error); }
+            finally { featureContext = previous; }
+        }
+
+        private void DispatchUiAction(string action, string value)
+        {
+            if (action == "close") { pickingTerrain = false; visible = false; CancelKillConfirmation(); inputBlockedUntilFrame = Time.frameCount + 1; GUI.FocusControl(null); return; }
+            if (action == "page") { pickingTerrain = false; CancelKillConfirmation(); GUI.FocusControl(null); return; }
             if (action == "confirm.arm") { armedUntil = Time.realtimeSinceStartup + 4; armedSignature = selectionSignature; return; }
             if (FeatureUiAction(action, value)) return;
             if (!Ready()) return;
@@ -110,10 +128,12 @@ namespace DawnTrainer
             else if (action == "kill") Enqueue(delegate { KillSelected(); });
             else if (action == "spawn.resource") Enqueue(QueueResource);
             else if (action == "spawn.animal") Enqueue(QueueAnimal);
+            else if (action == "terrain.pick") Enqueue(delegate { pickingTerrain = !pickingTerrain; GUI.FocusControl(null); Notify(pickingTerrain ? "点击地图空地选择位置；右键或 Esc 取消" : "已取消位置选择"); });
+            else if (action == "terrain.add") Enqueue(AddTerrainDeposit);
             else if (action == "weather")
             {
                 int index = Int32.Parse(value);
-                Enqueue(delegate { TransientSingleton<SeasonManager>.CurrentInstance.setWeather((Weather)index); Notify("天气已切换为" + new string[] { "晴朗", "降雨", "降雪", "雷暴", "暴风雪" }[index]); });
+                Enqueue(delegate { ChangeWeather(index); });
             }
         }
 

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -13,12 +13,12 @@ namespace DawnTrainer
     // All game work runs on Unity's main thread. No remote endpoints or injection service.
     public sealed partial class Trainer : MonoBehaviour
     {
-        public const string Version = "2.1.1";
+        public const string Version = "2.2.0";
         private static Trainer instance;
         internal static readonly bool[] Locks = new bool[7];
         private static readonly HashSet<Stat> lockedStats = new HashSet<Stat>();
-        private static readonly FieldInfo gameReady = typeof(GameManager).GetField("mReady", BindingFlags.Instance | BindingFlags.NonPublic);
-        private static readonly FieldInfo gameState = typeof(GameManager).GetField("mGameState", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo gameReady = typeof(GameManager).GetField("mReady", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo gameState = typeof(GameManager).GetField("mGameState", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly string[] statNames = { "无限健康", "无限饱食", "无限口渴", "无限温度", "无限体力", "无限疲劳", "无限精神" };
         private static readonly string[] statEnglish = { "Health", "Nutrition", "Hydration", "Temperature", "Stamina", "Rest", "Morale" };
         private readonly Queue<Action> actions = new Queue<Action>();
@@ -83,6 +83,15 @@ namespace DawnTrainer
             diagnosticStart = Time.realtimeSinceStartup;
         }
 
+        public static void ConfigureCompatibility(string manifest) { TrainerCompatibility.Configure(manifest); }
+        private string featureContext = "";
+        private void RunFeature(string key, Action action)
+        {
+            TrainerCompatibility.Require(key);
+            try { action(); }
+            catch (Exception error) { TrainerCompatibility.RecordFailure(key,error); throw; }
+        }
+
         // Called before the game's Update, so opening the overlay blocks game input immediately.
         public static void Frame()
         {
@@ -142,6 +151,7 @@ namespace DawnTrainer
             if (diagnostic) DiagnosticTick();
             if (!Ready())
             {
+                ClearTerrainPlacement();
                 ClearMultiplierWorld();
                 CancelKillConfirmation();
                 overlayPause.Clear(); autoPauseRequested = false;
@@ -156,11 +166,11 @@ namespace DawnTrainer
             if (isolatedTestSession) typeof(SavegameManager).GetField("mAutosaveTimer", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(Singleton<SavegameManager>.Instance, 0f);
             if (manager != current)
             {
+                ClearTerrainPlacement();
                 ClearMultiplierWorld();
                 CancelKillConfirmation();
                 overlayPause.Clear(); autoPauseRequested = false;
-                float initialSpeed = TransientSingleton<TimeManager>.CurrentInstance.getTimeScale();
-                lastRunningSpeed = initialSpeed > 0 ? initialSpeed : 1;
+                SafeModel("speed", InitializeWorldSpeed);
                 lastSpawnUntil = 0;
                 manager = current;
                 lockedStats.Clear(); jobs.Clear(); actions.Clear();
@@ -172,13 +182,17 @@ namespace DawnTrainer
                 selectedAnimal = animals.Find(t => t.getId() == preferences.Animal) ?? (animals.Count > 0 ? animals[0] : null);
                 Debug.Log("[DawnTrainer] Catalog: " + resources.Count + " resources; " + animals.Count + " animals");
             }
-            ObserveKillConfirmation();
-            SyncOverlayPause();
-            RefreshLocks();
+            SafeModel("selection", ObserveKillConfirmation);
+            SafeModel("terrain.pick", TickTerrainPlacement);
+            SafeModel("speed", SyncOverlayPause);
+            SafeModel("lock.0", RefreshLocks);
             while (actions.Count > 0) { try { actions.Dequeue()(); } catch (Exception ex) { Report(ex); } }
-            HandleHotkeys();
-            ProcessJobs();
+            SafeModel("hotkeys", HandleHotkeys);
+            if (jobs.Count > 0) SafeModel("spawn.resource", ProcessJobs);
         }
+
+        private void InitializeWorldSpeed()
+        { float speed = TransientSingleton<TimeManager>.CurrentInstance.getTimeScale(); lastRunningSpeed = speed > 0 ? speed : 1; }
 
         private void HandleHotkeys()
         {
@@ -202,9 +216,9 @@ namespace DawnTrainer
             inputBlockedUntilFrame = Time.frameCount;
             switch (command)
             {
-                case TrainerCommand.CompleteSelection: CompleteSelected(); break;
-                case TrainerCommand.KillSelection: if (HotkeyKillConfirmed()) KillSelected(); break;
-                case TrainerCommand.GiveResource: QueueResource(); break;
+                case TrainerCommand.CompleteSelection: RunFeature("complete", delegate { CompleteSelected(); }); break;
+                case TrainerCommand.KillSelection: if (HotkeyKillConfirmed()) RunFeature("kill", delegate { KillSelected(); }); break;
+                case TrainerCommand.GiveResource: RunFeature("spawn.resource", QueueResource); break;
             }
         }
 
@@ -235,7 +249,8 @@ namespace DawnTrainer
             if (Locks[index] && stat != null) { lockedStats.Add(stat); stat.setValue(1f); }
         }
 
-        private void Enqueue(Action action) { actions.Enqueue(action); }
+        private void Enqueue(Action action)
+        { string key = featureContext; actions.Enqueue(delegate { if (key.Length == 0) action(); else RunFeature(key,action); }); }
         private void Notify(string message)
         {
             uiStatusError = false;
@@ -407,6 +422,7 @@ namespace DawnTrainer
 
         private void Reset()
         {
+            ClearTerrainPlacement();
             lastSpawnUntil = 0;
             Array.Clear(Locks, 0, Locks.Length); lockedStats.Clear(); domestic = buildHotkey = killHotkey = giveHotkey = false;
             jobs.Clear(); CancelKillConfirmation(); ResetMultipliers(); lastRunningSpeed = 1;

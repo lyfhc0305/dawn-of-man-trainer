@@ -19,7 +19,7 @@ if (Test-Path -LiteralPath $testOutput) { throw 'Installer UI tests require a ne
 New-Item -ItemType Directory -Path $testOutput | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Mono.Cecil.dll') -Destination (Join-Path $testOutput 'Mono.Cecil.dll')
 $testExe = Join-Path $testOutput 'InstallerUiChecks.exe'
-$sources = @('Installer.cs','InstallerHost.cs','GameDiscovery.cs','InstallerWindow.cs') | ForEach-Object { Join-Path (Join-Path $PSScriptRoot 'src') $PSItem }
+$sources = @('Installer.cs','InstallerCompatibility.cs','InstallerHost.cs','GameDiscovery.cs','InstallerWindow.cs') | ForEach-Object { Join-Path (Join-Path $PSScriptRoot 'src') $PSItem }
 $resources = @{
     'Mono.Cecil.dll' = 'Mono.Cecil.dll'
     'DawnOfManTrainer.dll' = 'DawnOfManTrainer.dll'

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace DawnTrainer
@@ -27,7 +27,7 @@ namespace DawnTrainer
             bool hover = enabled && c.Hover(r);
             c.Fill(r, hover ? Raise : Surface, 7);
             Glyph(c, glyph, r.X + (r.W - 14) / 2, r.Y + (r.H - 14) / 2, 14, enabled ? Muted : "#5B554C", hover ? Raise : Surface);
-            return c.Hit(r, id, enabled);
+            return c.HitAction(r, id, enabled);
         }
 
         // ---------- 选中目标 ----------
@@ -126,7 +126,7 @@ namespace DawnTrainer
             c.Text(R(X0, 136, BodyW - 70, 20), m.Ready ? "仅作用于玩家单位，切换地图后恢复 1×" : "进入地图后可调整，默认均为 1×", 12, Quiet, false, 0);
             bool any = AnyMultiplier(m); float lw = c.Measure("全部 1×", 12, false) + 8; UiRect all = R(Right - lw, 134, lw, 24);
             c.Text(all, "全部 1×", 12, m.Ready && any ? Accent : Quiet, false, 2);
-            if (c.Hit(all, "efficiency.reset", m.Ready && any))
+            if (c.HitAction(all, "efficiency.reset", m.Ready && any))
             {
                 // Resets both tabs, in tab order, emitting only the values that changed.
                 if (m.BuildMultiplier != 1) { m.BuildMultiplier = 1; m.Emit("multiplier.build", "1"); }
@@ -160,14 +160,15 @@ namespace DawnTrainer
         {
             int current = Math.Max(1, Math.Min(maximum, value)), next = current;
             string id = "multiplier." + key;
+            bool unavailable=c.FeatureIssue(id)!=null;
             c.Text(R(X0, y, BodyW - 64, 22), title, 14, TextMain, true, 0);
-            c.Text(R(X0, y + 23, BodyW - 68, 16), Short(c, note, BodyW - 68, 12), 12, Quiet, false, 0);
+            c.Text(R(X0, y + 23, BodyW - 68, 16), Short(c, unavailable ? "暂不可用：此项游戏接口有变化，需更新适配" : note, BodyW - 68, 12), 12, unavailable ? Warn : Quiet, false, 0);
             UiRect minus = R(X0, y + 44, 28, 28), plus = R(Right - 28, y + 44, 28, 28), slider = R(X0 + 38, y + 44, BodyW - 76, 28);
             if (StepButton(c, minus, id + ".minus", "minus", m.Ready && current > 1)) next = current - 1;
             if (StepButton(c, plus, id + ".plus", "plus", m.Ready && current < maximum)) next = current + 1;
             float raw = current;
-            if (m.Ready) raw = c.Slider(slider, id + ".slider", current, 1, maximum);
-            else c.Hit(slider, "slider." + id + ".slider", false);
+            if (m.Ready) raw = c.SliderAction(slider, id + ".slider", current, 1, maximum);
+            else c.HitAction(slider, "slider." + id + ".slider", false);
             // The canvas returns a continuous value. Snap every input to a finite integer;
             // an untouched or invalid slider must not overwrite the other controls.
             if (!Single.IsNaN(raw) && !Single.IsInfinity(raw))
@@ -235,10 +236,10 @@ namespace DawnTrainer
             float dw = c.Measure(deleteLabel, 12, false) + 8, nw = c.Measure("新建", 12, false) + 8;
             UiRect remove = R(Right - dw, 136, dw, 24), add = R(remove.X - 12 - nw, 136, nw, 24);
             c.Text(add, "新建", 12, count < 16 ? Accent : Quiet, false, 2);
-            if (c.Hit(add, "pack.new", count < 16))
+            if (c.HitAction(add, "pack.new", count < 16))
             { m.Preferences.Packs.Add(new SupplyPack { Name = "新物资包 " + (count + 1) }); m.ActivePack = m.Preferences.Packs.Count - 1; m.PackScroll = 0; m.PackListScroll = 10000; m.ArmedAction = null; }
             c.Text(remove, deleteLabel, 12, count > 0 ? Danger : Quiet, false, 2);
-            if (Confirmed(m, "pack.delete", true, c.Hit(remove, "pack.delete", count > 0)))
+            if (Confirmed(m, "pack.delete", true, c.HitAction(remove, "pack.delete", count > 0)))
             { m.Preferences.Packs.RemoveAt(Math.Max(0, Math.Min(m.ActivePack, m.Preferences.Packs.Count - 1))); m.ActivePack = 0; }
             count = m.Preferences.Packs.Count;
             if (count == 0)
@@ -256,7 +257,7 @@ namespace DawnTrainer
                 if (on) c.Fill(r, SelFill, 7); else if (c.Hover(r)) c.Fill(r, Raise, 7);
                 c.Text(R(10, r.Y, listW - 90, 26), Short(c, entry.Name, listW - 90, 13), 13, on ? AccentInk : TextMain, false, 0);
                 c.Text(R(listW - 80, r.Y, 72, 26), entry.Lines.Count + " 种", 12, Quiet, false, 2);
-                if (c.Hit(r, "pack.select." + i, true)) { m.ActivePack = i; m.PackScroll = 0; m.ArmedAction = null; m.Emit("focus.clear", ""); }
+                if (c.HitAction(r, "pack.select." + i, true)) { m.ActivePack = i; m.PackScroll = 0; m.ArmedAction = null; m.Emit("focus.clear", ""); }
             }
             c.EndScroll();
 
@@ -295,7 +296,7 @@ namespace DawnTrainer
                 UiRect drop = R(rowW - 28, y + 7, 28, 26); bool hover = c.Hover(drop);
                 if (hover) c.Fill(drop, Raise, 6);
                 Glyph(c, "close", drop.X + 7, drop.Y + 6, 14, hover ? TextMain : Quiet, hover ? Raise : Background);
-                if (c.Hit(drop, "pack.remove." + i, true)) { pack.Lines.RemoveAt(i); break; }
+                if (c.HitAction(drop, "pack.remove." + i, true)) { pack.Lines.RemoveAt(i); break; }
                 if (i < pack.Lines.Count - 1) c.Line(0, y + 40, rowW, y + 40, Divider, 1);
             }
             c.EndScroll();

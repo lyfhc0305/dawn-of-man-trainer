@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 
@@ -21,7 +21,12 @@ namespace DawnTrainer
 
     internal sealed partial class UiModel
     {
-        internal string Version = "2.1.1", Search = "", Quantity = "10", AnimalQuantity = "1", Status = "准备就绪";
+        internal string Version = "2.2.0", Search = "", Quantity = "10", AnimalQuantity = "1", Status = "准备就绪";
+        internal readonly List<UiItem> Deposits = new List<UiItem>();
+        internal string SelectedDeposit = "", TerrainPosition = "尚未选择位置", TerrainIssue = "";
+        internal bool TerrainPicking, TerrainPointSet;
+        internal Dictionary<string,string> CompatibilityIssues = new Dictionary<string,string>();
+        internal float DepositScroll;
         internal string GameVersion = "";
         internal bool Ready, Domestic, BuildHotkey, KillHotkey, GiveHotkey, Busy, StatusError;
         internal bool[] Locks = new bool[7];
@@ -56,6 +61,13 @@ namespace DawnTrainer
 
     internal abstract class UiCanvas
     {
+        internal Dictionary<string,string> CompatibilityIssues;
+        internal string CompatibilityHint = "";
+        internal string FeatureIssue(string id) { string reason; return CompatibilityIssues != null && CompatibilityIssues.TryGetValue(TrainerCompatibility.Feature(id), out reason) ? reason : null; }
+        internal bool HitAction(UiRect rect, string id, bool enabled)
+        { string reason = FeatureIssue(id); if (reason != null && Hover(rect)) CompatibilityHint = "本项暂不可用：" + reason; return Hit(rect,id,enabled && reason == null); }
+        internal float SliderAction(UiRect rect, string id, float value, float minimum, float maximum)
+        { if (FeatureIssue(id) != null) { if (Hover(rect)) CompatibilityHint = "本项暂不可用：" + FeatureIssue(id); return value; } return Slider(rect,id,value,minimum,maximum); }
         internal abstract void Fill(UiRect rect, string color, float radius);
         internal abstract void Text(UiRect rect, string text, int size, string color, bool bold, int align);
         internal abstract void Line(float x1, float y1, float x2, float y2, string color, float width);
@@ -110,6 +122,7 @@ namespace DawnTrainer
         // ---------- controls ----------
         private static bool Button(UiCanvas c, UiRect r, string id, string label, int style, bool enabled, int size = 13)
         {
+            if (c.FeatureIssue(id) != null) { enabled = false; label = "暂不可用"; }
             bool hover = enabled && c.Hover(r);
             // Styles: 0 normal, 1 primary, 2 danger outline, 3 danger solid (an armed confirmation).
             string fill = style == 1 ? Primary : style == 2 ? DangerFill : style == 3 ? Danger : Raise;
@@ -119,7 +132,7 @@ namespace DawnTrainer
             if (style == 2 && enabled) { c.Fill(r, DangerLine, 8); c.Fill(r.Inset(1), fill, 7); }
             else c.Fill(r, fill, 8);
             c.Text(r, label, size, ink, (style == 1 || style == 3) && enabled, 1);
-            return c.Hit(r, id, enabled);
+            return c.HitAction(r, id, enabled);
         }
         // An armed confirmation names the action and counts down to its expiry.
         private static string ConfirmLabel(UiModel m, string label) { return m.ArmedSeconds > 0 ? label + "（" + m.ArmedSeconds + "）" : label; }
@@ -135,7 +148,7 @@ namespace DawnTrainer
         {
             c.Fill(r, value ? Accent : c.Hover(hitArea ?? r) ? "#4A443C" : "#3F3A33", r.H / 2);
             c.Fill(R(r.X + (value ? r.W - r.H + 2 : 2), r.Y + 2, r.H - 4, r.H - 4), value ? "#18213B" : "#C4BCAF", (r.H - 4) / 2);
-            return c.Hit(hitArea ?? r, id, true) ? !value : value;
+            return c.HitAction(hitArea ?? r, id, true) ? !value : value;
         }
         // Segmented control: returns the index of a newly chosen segment, or -1.
         private static int Segmented(UiCanvas c, UiRect r, string[] ids, string[] labels, string[] counts, int selected, bool enabled, int size = 13)
@@ -154,7 +167,7 @@ namespace DawnTrainer
                     c.Text(R(x, s.Y, lw + 2, s.H), labels[i], size, ink, false, 0);
                     c.Text(R(x + lw + 5, s.Y, cw + 2, s.H), count, 11, on ? AccentInk : Quiet, false, 0);
                 }
-                if (c.Hit(s, ids[i], enabled) && !on) clicked = i;
+                if (c.HitAction(s, ids[i], enabled) && !on) clicked = i;
             }
             return clicked;
         }
@@ -164,7 +177,7 @@ namespace DawnTrainer
             if (selected) { c.Fill(r, SelLine, radius); c.Fill(r.Inset(1), SelFillBg, radius - 1); }
             else c.Fill(r, enabled && c.Hover(r) ? Raise : Surface, radius);
             c.Text(r, text, 12, !enabled ? Quiet : selected ? AccentInk : Muted, false, 1);
-            return c.Hit(r, id, enabled);
+            return c.HitAction(r, id, enabled);
         }
         // Tiles on the page background; returns the fill drawn, for glyph cut-outs.
         private static string Tile(UiCanvas c, UiRect r, bool selected)
@@ -178,7 +191,7 @@ namespace DawnTrainer
             if (link == null) return false;
             float w = c.Measure(link, 12, false) + 8; UiRect r = R(Right - w, y - 4, w, 24);
             c.Text(r, link, 12, linkEnabled ? Accent : Quiet, false, 2);
-            return c.Hit(r, linkId, linkEnabled);
+            return c.HitAction(r, linkId, linkEnabled);
         }
         private static void SectionNote(UiCanvas c, float y, string text)
         { c.Text(R(X0 + 96, y, BodyW - 96, 16), Short(c, text, BodyW - 96, 12), 12, Muted, false, 2); }
@@ -302,6 +315,7 @@ namespace DawnTrainer
         // ---------- shell ----------
         internal static void Render(UiCanvas c, UiModel m)
         {
+            c.CompatibilityIssues = m.CompatibilityIssues; c.CompatibilityHint = "";
             bool collapsed = m.Preferences.Collapsed;
             float w = PanelWidth(collapsed), h = PanelHeight(collapsed);
             c.Fill(R(0, 0, w, h), Frame, 16);
@@ -337,7 +351,7 @@ namespace DawnTrainer
                 c.Text(R(r.X, r.Y + 30, r.W, 16), RailLabels[i], 12, selected ? AccentInk : ink, false, 1);
                 if (i == PageTargets && m.Ready && m.SelectionCount > 0) Badge(c, r.X + r.W + 3, r.Y + 1, m.SelectionCount > 99 ? "99+" : m.SelectionCount.ToString());
                 if (i == PageEfficiency && m.Ready && AnyMultiplier(m)) c.Fill(R(r.X + r.W - 14, r.Y + 7, 6, 6), Accent, 3);
-                if (c.Hit(r, "nav." + i, true))
+                if (c.HitAction(r, "nav." + i, true))
                 {
                     if (collapsed) { m.Preferences.Collapsed = false; m.Emit("focus.clear", ""); }
                     m.Navigate(i);
@@ -349,7 +363,7 @@ namespace DawnTrainer
                 string fill = on ? SelFillSide : hover ? RailHover : Side;
                 if (on || hover) c.Fill(help, fill, 9);
                 Glyph(c, "help", help.X + 8, help.Y + 8, 18, on ? Accent : Quiet, fill);
-                if (c.Hit(help, "nav." + PageHelp, true)) m.Navigate(PageHelp);
+                if (c.HitAction(help, "nav." + PageHelp, true)) m.Navigate(PageHelp);
                 return;
             }
             // Collapsed: the current speed, a pause toggle and expansion stay within reach.
@@ -359,10 +373,10 @@ namespace DawnTrainer
             bool pauseHover = m.Ready && c.Hover(pause), expandHover = c.Hover(expand);
             if (pauseHover) c.Fill(pause, RailHover, 9);
             Glyph(c, "pause", pause.X + 8, pause.Y + 8, 18, m.Ready ? Muted : "#5B554C", pauseHover ? RailHover : Side);
-            if (c.Hit(pause, "speed.pause", m.Ready)) m.Emit("pause", "");
+            if (c.HitAction(pause, "speed.pause", m.Ready)) m.Emit("pause", "");
             if (expandHover) c.Fill(expand, RailHover, 9);
             Glyph(c, "expand", expand.X + 8, expand.Y + 8, 18, Muted, expandHover ? RailHover : Side);
-            if (c.Hit(expand, "expand", true)) m.Preferences.Collapsed = false;
+            if (c.HitAction(expand, "expand", true)) m.Preferences.Collapsed = false;
         }
 
         private static void DrawHeader(UiCanvas c, UiModel m, int page)
@@ -373,10 +387,10 @@ namespace DawnTrainer
             bool hc = c.Hover(collapse), hx = c.Hover(close);
             if (hc) c.Fill(collapse, Raise, 7);
             Glyph(c, "collapse", collapse.X + 5, collapse.Y + 5, 18, Muted, hc ? Raise : Background);
-            if (c.Hit(collapse, "collapse", true)) { m.Preferences.Collapsed = true; m.ArmedAction = null; m.Emit("focus.clear", ""); }
+            if (c.HitAction(collapse, "collapse", true)) { m.Preferences.Collapsed = true; m.ArmedAction = null; m.Emit("focus.clear", ""); }
             if (hx) c.Fill(close, Raise, 7);
             Glyph(c, "close", close.X + 5, close.Y + 5, 18, Muted, hx ? Raise : Background);
-            if (c.Hit(close, "close", true)) m.Emit("close", "");
+            if (c.HitAction(close, "close", true)) m.Emit("close", "");
         }
 
         // Every page keeps the most used control: pause and the preset game speeds.
@@ -394,7 +408,7 @@ namespace DawnTrainer
                 string ink = !m.Ready ? Quiet : selected ? TextMain : Muted, invariant = value.ToString(CultureInfo.InvariantCulture);
                 if (pause) Glyph(c, "pause", s.X + (segW - 14) / 2, s.Y + 6, 14, ink, selected || hover ? Raise : Surface);
                 else c.Text(s, value == 1 ? "1×" : value.ToString("0.##", CultureInfo.InvariantCulture), 12, ink, selected, 1);
-                if (c.Hit(s, pause ? "speed.pause" : "speed." + invariant, m.Ready))
+                if (c.HitAction(s, pause ? "speed.pause" : "speed." + invariant, m.Ready))
                 { if (pause) m.Emit("pause", ""); else m.Emit("speed", invariant); }
             }
         }
@@ -435,15 +449,15 @@ namespace DawnTrainer
                     c.Fill(R(chip.X + 10, chip.Y + 9, 6, 6), Accent, 3);
                     c.Text(R(chip.X + 22, chip.Y, tw + 2, 24), label, 12, TextMain, false, 0);
                     Glyph(c, "close", reset.X + 4, reset.Y + 5, 13, c.Hover(reset) ? TextMain : Quiet, Surface);
-                    if (c.Hit(open, "active.open", true)) m.Navigate(PageHome);
-                    if (Confirmed(m, "reset", true, c.Hit(reset, "reset", true))) m.Emit("reset", "");
+                    if (c.HitAction(open, "active.open", true)) m.Navigate(PageHome);
+                    if (Confirmed(m, "reset", true, c.HitAction(reset, "reset", true))) m.Emit("reset", "");
                     statusRight = chip.X - 8;
                 }
             }
             // A notice that does not fit wraps onto a second line instead of losing its end.
             // While the reset waits for its second click, the status says what that click will turn off.
             bool explain = resetArmed && m.Ready && !m.Busy && ActiveItems(m).Count > 0;
-            string status = explain ? "将关闭 " + ActiveItems(m).Count + " 项修改" : m.Status;
+            string status = c.CompatibilityHint.Length > 0 ? c.CompatibilityHint : explain ? "将关闭 " + ActiveItems(m).Count + " 项修改" : m.Status;
             float tx = X0 + 14, available = statusRight - tx; string[] lines = TwoLines(c, status, available, 12);
             string ink = m.StatusError || explain ? Danger : Muted;
             c.Fill(R(X0, FooterY + (lines.Length > 1 ? 9 : 17), 7, 7), m.StatusError || explain ? Danger : m.Busy ? Accent : m.Ready ? Ok : Warn, 3.5f);
@@ -532,7 +546,7 @@ namespace DawnTrainer
                 Glyph(c, all ? "lock" : StatIcons[i], r.X + (tileW - 19) / 2, r.Y + 8, 19, on ? Accent : Muted, fill);
                 c.Text(R(r.X, r.Y + 29, r.W, 17), all ? "全部" : StatNames[i], 13, TextMain, false, 1);
                 c.Text(R(r.X, r.Y + 46, r.W, 14), all ? (enabled == 7 ? "全部锁定" : enabled + "/7 已锁定") : on ? "保持满值" : "自然消耗", 12, on ? AccentInk : Quiet, false, 1);
-                if (c.Hit(r, all ? "stats.all" : "lock." + i, true)) { if (all) { for (int j = 0; j < 7; j++) m.Locks[j] = enabled != 7; } else m.Locks[i] = !on; }
+                if (c.HitAction(r, all ? "stats.all" : "lock." + i, true)) { if (all) { for (int j = 0; j < 7; j++) m.Locks[j] = enabled != 7; } else m.Locks[i] = !on; }
             }
             // Livestock protection widens the scope of the locks above; it is not a stat of its own.
             UiRect scope = R(X0, 260, BodyW, 44);
@@ -569,7 +583,7 @@ namespace DawnTrainer
                 UiRect off = R(rowW - 28, y + 1, 26, 26); bool hover = c.Hover(off);
                 if (hover) c.Fill(off, Raise, 6);
                 Glyph(c, "close", off.X + 6, off.Y + 6, 14, hover ? TextMain : Quiet, hover ? Raise : Background);
-                if (c.Hit(off, "active.off." + it[0], true)) TurnOff(m, it[0]);
+                if (c.HitAction(off, "active.off." + it[0], true)) TurnOff(m, it[0]);
                 if (i < items.Count - 1) c.Line(0, y + rowH, rowW, y + rowH, Divider, 1);
             }
             c.EndScroll();
@@ -578,12 +592,39 @@ namespace DawnTrainer
         // ---------- 生成 ----------
         private static void DrawSpawn(UiCanvas c, UiModel m)
         {
-            string[] counts = { m.ResourceCount > 0 ? m.ResourceCount.ToString() : "", m.AnimalCount > 0 ? m.AnimalCount.ToString() : "", m.Preferences.Packs.Count.ToString() };
-            int tab = Segmented(c, R(X0, BodyY, BodyW, 32), new string[] { "spawn.tab.0", "spawn.tab.1", "spawn.tab.2" }, new string[] { "资源", "动物", "物资包" }, counts, m.SpawnTab, true);
+            int tab = Segmented(c, R(X0, BodyY, BodyW, 32), new string[] { "spawn.tab.0", "spawn.tab.1", "spawn.tab.2", "spawn.tab.3" }, new string[] { "资源", "动物", "物资包", "地形资源" }, null, m.SpawnTab, true, 12);
             if (tab >= 0) m.SelectSpawnTab(tab);
             if (m.SpawnTab == 2) { DrawPacks(c, m); return; }
             if (!m.Ready) { DrawEmptyWorld(c, 140); return; }
+            if (m.SpawnTab == 3) { DrawTerrainDeposits(c, m); return; }
             DrawCatalog(c, m, m.SpawnTab == 1);
+        }
+
+        private static void DrawTerrainDeposits(UiCanvas c, UiModel m)
+        {
+            c.Text(R(X0, 142, BodyW, 20), "添加可开采的原生矿点", 14, TextMain, true, 0);
+            c.Text(R(X0, 167, BodyW, 18), "先选矿种，再点选地图上的空地", 12, Muted, false, 0);
+            UiRect viewport = R(X0, 198, BodyW, 192);
+            const float gap = 6, cellH = 82; float cellW = (BodyW - 14 - gap * 2) / 3;
+            int rows = (m.Deposits.Count + 2) / 3;
+            m.DepositScroll = c.BeginScroll(viewport, m.DepositScroll, rows * (cellH + gap));
+            for (int i = 0; i < m.Deposits.Count; i++)
+            {
+                UiItem item = m.Deposits[i]; UiRect r = R((i % 3) * (cellW + gap), (i / 3) * (cellH + gap), cellW, cellH);
+                bool active = item.Id == m.SelectedDeposit; string fill = Tile(c, r, active);
+                if (item.Image != null) c.Image(R(r.X + (cellW - 32) / 2, r.Y + 10, 32, 32), item.Image);
+                else Glyph(c, "spawn", r.X + (cellW - 28) / 2, r.Y + 12, 28, Quiet, fill);
+                c.Text(R(r.X + 4, r.Y + 50, cellW - 8, 20), Short(c, item.Name, cellW - 8, 12), 12, active ? TextMain : Muted, false, 1);
+                if (c.HitAction(r, "deposit." + item.Id, !m.TerrainPicking)) m.SelectedDeposit = item.Id;
+            }
+            c.EndScroll();
+            c.Fill(R(X0, 402, BodyW, 68), Surface, 10);
+            c.Text(R(X0 + 12, 410, BodyW - 24, 20), m.TerrainPicking ? "请点击面板外的地图空地" : m.TerrainPosition, 13, m.TerrainPicking ? AccentInk : TextMain, false, 0);
+            string hint = m.TerrainIssue.Length > 0 ? m.TerrainIssue : m.TerrainPicking ? "右键或 Esc 取消选择" : "避开水面、树木、建筑和已有矿点";
+            c.Text(R(X0 + 12, 438, BodyW - 24, 18), Short(c, hint, BodyW - 24, 12), 12, m.TerrainIssue.Length > 0 ? Warn : Quiet, false, 0);
+            if (Button(c, R(X0, 482, 144, 36), "terrain.pick", m.TerrainPicking ? "取消位置选择" : m.TerrainPointSet ? "重新选择位置" : "点选地图位置", 0, true)) m.Emit("terrain.pick", "");
+            if (Button(c, R(X0 + 152, 482, 160, 36), "terrain.add", "添加矿点", 1, m.Deposits.Exists(d => d.Id == m.SelectedDeposit) && m.TerrainPointSet && !m.TerrainPicking && m.TerrainIssue.Length == 0 && !m.Busy)) m.Emit("terrain.add", "");
+            c.Text(R(X0, 530, BodyW, 18), "每次添加 1 处，位置和开采状态随存档保存", 12, Quiet, false, 0);
         }
 
         private static List<UiItem> Filter(UiModel m, bool animal)
@@ -615,7 +656,7 @@ namespace DawnTrainer
             {
                 UiRect clear = R(Right - 32, 143, 28, 28);
                 Glyph(c, "close", clear.X + 7, clear.Y + 7, 14, Muted, Surface);
-                if (c.Hit(clear, "search.clear", true)) { m.Search = ""; ResetScroll(m, animal); }
+                if (c.HitAction(clear, "search.clear", true)) { m.Search = ""; ResetScroll(m, animal); }
             }
             float gridY, dockY = animal ? 408 : 446;
             if (!animal)
@@ -665,7 +706,7 @@ namespace DawnTrainer
                     c.Text(R(r.X + 4, r.Y + 50, cellW - 8, 18), Short(c, item.Name, cellW - 8, 12), 12, active ? TextMain : Muted, false, 1);
                     if (active) c.Fill(R(r.X + cellW - 13, r.Y + 6, 7, 7), Accent, 3.5f);
                     if (!animal && m.Preferences.Favorites.Contains(item.Id)) Glyph(c, "star", r.X + 5, r.Y + 5, 11, Warn, fill);
-                    if (c.Hit(r, "item." + item.Id, true)) { if (animal) m.SelectedAnimal = item.Id; else m.SelectedResource = item.Id; }
+                    if (c.HitAction(r, "item." + item.Id, true)) { if (animal) m.SelectedAnimal = item.Id; else m.SelectedResource = item.Id; }
                 }
                 c.EndScroll();
             }
@@ -705,7 +746,7 @@ namespace DawnTrainer
                 UiRect star = R(Right - 32, y + 12, 32, 28); bool hover = item != null && c.Hover(star);
                 c.Fill(star, hover ? "#38342E" : Raise, 8);
                 Glyph(c, "star", star.X + 8, star.Y + 5, 17, favorite ? Warn : item == null ? Quiet : Muted, hover ? "#38342E" : Raise);
-                if (c.Hit(star, "favorite", item != null)) { if (!m.Preferences.Favorites.Remove(item.Id)) m.Preferences.Favorites.Add(item.Id); }
+                if (c.HitAction(star, "favorite", item != null)) { if (!m.Preferences.Favorites.Remove(item.Id)) m.Preferences.Favorites.Add(item.Id); }
             }
 
             float qy = y + 50;
@@ -713,13 +754,13 @@ namespace DawnTrainer
             UiRect minus = R(X0, qy, 30, 30), plus = R(X0 + 88, qy, 30, 30), field = R(X0 + 32, qy + 3, 54, 24);
             if (c.Hover(minus)) c.Fill(minus, Raise, 8);
             Glyph(c, "minus", minus.X + 8, minus.Y + 8, 14, Muted, Surface);
-            if (c.Hit(minus, "quantity.minus", true) && Int32.TryParse(quantity, out count)) quantity = Math.Max(1, Math.Min(maximum, count - 1)).ToString();
+            if (c.HitAction(minus, "quantity.minus", true) && Int32.TryParse(quantity, out count)) quantity = Math.Max(1, Math.Min(maximum, count - 1)).ToString();
             string border = !valid ? DangerLine : c.Focused("quantity") ? SelLine : InputFill;
             c.Fill(field, border, 6); c.Fill(field.Inset(1), InputFill, 5);
             quantity = c.Input(field.Inset(2), "quantity", quantity, 4, true);
             if (c.Hover(plus)) c.Fill(plus, Raise, 8);
             Glyph(c, "plus", plus.X + 8, plus.Y + 8, 14, Muted, Surface);
-            if (c.Hit(plus, "quantity.plus", true) && Int32.TryParse(quantity, out count)) quantity = Math.Max(1, Math.Min(maximum, count + 1)).ToString();
+            if (c.HitAction(plus, "quantity.plus", true) && Int32.TryParse(quantity, out count)) quantity = Math.Max(1, Math.Min(maximum, count + 1)).ToString();
             int[] amounts = animal ? new int[] { 1, 5, 10, 50 } : new int[] { 1, 10, 50, 100 };
             float px = X0 + 124, pw = (Right - px - 18) / 4f;
             for (int i = 0; i < amounts.Length; i++)
@@ -757,7 +798,7 @@ namespace DawnTrainer
             Section(c, BodyY, "游戏速度", null, null, false);
             SectionNote(c, BodyY, m.AutoPauseActive ? (m.Speed == 0 ? "面板暂停 · 关闭后保持暂停" : "面板暂停 · 关闭后恢复 " + FormatSpeed(m.Speed)) : m.Speed == 0 ? "已暂停" : "当前 " + FormatSpeed(m.Speed));
             float current = Math.Max(.25f, Math.Min(15, m.Speed)), track = SpeedTrack(current);
-            float raw = c.Slider(R(X0, 120, BodyW, 28), "speed.slider", track, 0, 1);
+            float raw = c.SliderAction(R(X0, 120, BodyW, 28), "speed.slider", track, 0, 1);
             c.Fill(R(X0, 132, BodyW, 4), Raise, 2); c.Fill(R(X0, 132, BodyW * track, 4), Accent, 2);
             c.Fill(R(X0 + BodyW * track - 7, 127, 14, 14), Knob, 7);
             // Only an actual drag dispatches, so a speed between the slider steps is never rewritten on its own.
@@ -776,7 +817,7 @@ namespace DawnTrainer
                 string fill = Tile(c, r, selected);
                 Glyph(c, icons[i], r.X + (tw - 22) / 2, r.Y + 11, 22, selected ? Accent : Muted, fill);
                 c.Text(R(r.X, r.Y + 40, r.W, 18), names[i], 12, selected ? TextMain : Muted, false, 1);
-                if (c.Hit(r, "weather." + i, true)) m.Emit("weather", i.ToString());
+                if (c.HitAction(r, "weather." + i, true)) m.Emit("weather", i.ToString());
             }
             DrawVisitors(c, m, 282);
 
