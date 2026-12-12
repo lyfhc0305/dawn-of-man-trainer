@@ -132,7 +132,7 @@ internal static class RegressionChecks
                 MethodDefinition method = installed.MainModule.GetType(parts[0]).Methods.Single(m => m.Name == parts[1]);
                 Check(Calls(method, "DawnTrainer.Trainer", "BlockInput"), "installed input gate intact: " + gate);
             }
-            Check((string)trainer.Fields.Single(f => f.Name == "Version").Constant == "2.2.0", "shipping version is 2.2.0");
+            Check((string)trainer.Fields.Single(f => f.Name == "Version").Constant == "2.2.1", "shipping version is 2.2.1");
             TypeDefinition terrain = installed.MainModule.GetType("DawnOfMan.TerrainManager");
             Check(terrain.NestedTypes.Single(t => t.Name == "SaveState").Fields.Any(f => f.Name == "DawnTrainerDepositsV1" && f.FieldType.FullName == "System.String"), "terrain save includes the versioned added-deposit field");
             Check(Calls(terrain.Methods.Single(m => m.Name == "initEnd"), "DawnTrainer.Trainer", "RestoreTerrainDeposits") &&
@@ -152,7 +152,23 @@ internal static class RegressionChecks
             Check(Calls(trainer.Methods.Single(m=>m.Name=="HandleHotkeys"),"DawnTrainer.Trainer","HotkeyKillConfirmed"),"kill hotkey asks for a second press when villagers are selected");
             Check(!Calls(trainer.Methods.Single(m=>m.Name=="OnGUI"),"UnityEngine.Matrix4x4","Scale")&&Calls(trainer.Methods.Single(m=>m.Name=="OnGUI"),"DawnTrainer.FeaturePolicy","DrawerScale"),"panel text is drawn at screen resolution instead of scaled by GUI.matrix");
             Check(Calls(trainer.Methods.Single(m=>m.Name=="OnGUI"),"DawnTrainer.FeaturePolicy","DockPosition")&&Calls(trainer.Methods.Single(m=>m.Name=="DrawInterfaceWindow"),"DawnTrainer.TrainerView","DragArea"),"runtime docks the drawer by policy and drags only by its title bar");
-            Check(!Calls(trainer.Methods.Single(m=>m.Name=="Reset"),"DawnTrainer.Trainer","SetSpeed")&&Calls(trainer.Methods.Single(m=>m.Name=="Reset"),"DawnTrainer.OverlayPauseState","ResetSpeed")&&Calls(trainer.Methods.Single(m=>m.Name=="SyncOverlayPause"),"DawnTrainer.OverlayPauseState","ResumeReset"),"runtime reset uses deferred menu-safe speed restoration");
+            MethodDefinition reset = trainer.Methods.Single(m => m.Name == "Reset");
+            MethodDefinition tick = trainer.Methods.Single(m => m.Name == "Tick");
+            Check(!Calls(reset).Any(m => m.DeclaringType.FullName == "DawnOfMan.TimeManager") &&
+                Calls(reset,"DawnTrainer.Trainer","SafeModel") && References(reset,"DawnTrainer.Trainer","ResetWorldSpeed") &&
+                Calls(trainer.Methods.Single(m=>m.Name=="ResetWorldSpeed"),"DawnTrainer.OverlayPauseState","ResetSpeed") &&
+                Calls(trainer.Methods.Single(m=>m.Name=="SyncOverlayPause"),"DawnTrainer.OverlayPauseState","ResumeReset"),"reset isolates the optional clock and preserves deferred menu-safe restoration");
+            Check(!Calls(tick, "DawnOfMan.EntityTypeManager","getTypeEntities") &&
+                References(tick,"DawnTrainer.Trainer","LoadResourceCatalog") && References(tick,"DawnTrainer.Trainer","LoadAnimalCatalog"),
+                "the frame method has no direct dependency on game catalog queries");
+            MethodDefinition worker = trainer.Methods.Single(m => m.Name == "ProcessJobs");
+            Check(Calls(tick,"DawnTrainer.Trainer","ProcessJobs") && Calls(worker,"DawnTrainer.Trainer","SpawnFeature") &&
+                Calls(worker,"DawnTrainer.TrainerCompatibility","Require") && Calls(worker).Any(m => m.Name == "Clear") &&
+                References(worker,"DawnTrainer.Trainer","SpawnAnimal") && References(worker,"DawnTrainer.Trainer","SpawnResource"),
+                "queued work rechecks its own feature and clears disabled batches");
+            Check(Calls(trainer.Methods.Single(m=>m.Name=="CommitPlan"),"DawnTrainer.TrainerCompatibility","Require") &&
+                Calls(trainer.Methods.Single(m=>m.Name=="QueueSpawn"),"DawnTrainer.TrainerCompatibility","Require"),
+                "individual and batch enqueue paths both enforce compatibility");
             Check(Calls(trainer.Methods.Single(m=>m.Name=="Tick"),"DawnTrainer.Trainer","SafeModel")&&References(trainer.Methods.Single(m=>m.Name=="Tick"),"DawnTrainer.Trainer","ObserveKillConfirmation")&&Calls(trainer.Methods.Single(m=>m.Name=="DispatchUiAction"),"DawnTrainer.Trainer","CancelKillConfirmation"),"kill confirmation observes selection changes through an isolated frame callback and cancels on navigation");
             foreach(string action in new[]{"CompleteSelected","KillSelected","SelectedVillagers","UpdateUiModel"})
                 Check(Calls(trainer.Methods.Single(m=>m.Name==action),"DawnTrainer.Trainer","SelectionSnapshot"),"runtime action uses filtered selection snapshot: "+action);

@@ -20,3 +20,4 @@ UnityEngine*.dll
 resources.assets
 .env
 .env.*
+/开发日志/

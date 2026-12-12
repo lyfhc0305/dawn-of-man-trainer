@@ -395,7 +395,8 @@ internal static class InstallerChecks
     private static void CheckInstalled(Fixture fixture, string bundle, string label)
     {
         Check(Hash(fixture.Plugin) == Hash(Path.Combine(bundle, "DawnOfManTrainer.dll")) &&
-            File.ReadAllText(fixture.Manifest).Trim() == Hash(fixture.Assembly) && Hash(fixture.Backup) == originalHash &&
+            File.ReadAllLines(fixture.Manifest).SequenceEqual(new[] { "DawnTrainer install 2",
+                "assembly=" + Hash(fixture.Assembly), "original=" + originalHash }) && Hash(fixture.Backup) == originalHash &&
             !Directory.Exists(fixture.Transaction) && Run(fixture, bundle, "--verify") == 0, label);
     }
 
@@ -415,6 +416,37 @@ internal static class InstallerChecks
         Check(Run(fixture, bundle2, "--uninstall", "--verify") == 0 && fixture.Snapshot() == installed, "uninstall verify is read-only");
         Check(Run(fixture, bundle2, "--uninstall") == 0 && fixture.Snapshot() == before && Hash(fixture.Backup) == originalHash, "uninstall restores original and removes library and manifest");
         Check(Run(fixture, bundle2, "--uninstall") == 0 && fixture.Snapshot() == before, "repeated uninstall is safe");
+    }
+
+    private static void BackupPairChecks()
+    {
+        Fixture f = new Fixture("backup-pair");
+        if (Run(f, bundle1) != 0) throw new Exception(output);
+        string record = File.ReadAllText(f.Manifest);
+        string patched = Hash(f.Assembly);
+        File.WriteAllText(f.Manifest, patched);
+        string before = f.Snapshot();
+        Check(Run(f, bundle1, "--verify") == 0 && before == f.Snapshot(), "legacy single-hash verify does not migrate on disk");
+        Check(Run(f, bundle1) == 0 && File.ReadAllText(f.Manifest) == record, "legacy install migrates to paired digests on successful update");
+        using (AssemblyDefinition other = AssemblyDefinition.ReadAssembly(original))
+        {
+            other.MainModule.Mvid = Guid.NewGuid();
+            other.Write(f.Backup);
+        }
+        string wrongHash = Hash(f.Backup);
+        Installer.TestOriginalHash = hash => hash == originalHash || hash == wrongHash;
+        foreach (string text in new[] { record, patched, record + "unexpected\n" })
+        {
+            File.WriteAllText(f.Manifest, text);
+            before = f.Snapshot();
+            foreach (string[] options in new[] { new[] { "--verify" }, new[] { "--uninstall", "--verify" }, new[] { "--uninstall" }, new string[0] })
+                Check(Run(f, bundle1, options) == 1 && f.Snapshot() == before && Hash(f.Backup) == wrongHash && !Directory.Exists(f.Transaction),
+                    "reject mismatched backup or malformed record without writes: " + String.Join(" ", options));
+        }
+        Configure(bundle1);
+        File.Copy(original, f.Backup, true);
+        File.WriteAllText(f.Manifest, patched);
+        Check(Run(f, bundle1, "--uninstall") == 0 && Hash(f.Assembly) == originalHash, "matching legacy installation can still be uninstalled");
     }
 
     private static void ExceptionChecks()
@@ -913,7 +945,7 @@ internal static class InstallerChecks
         try
         {
             work = Path.GetFullPath(args[0]); Directory.CreateDirectory(work);
-            BuildFixtures(); SuccessChecks(); ExceptionChecks(); InterruptionChecks(); ProtectionChecks(); MultiplierChecks(); PathChecks();
+            BuildFixtures(); SuccessChecks(); BackupPairChecks(); ExceptionChecks(); InterruptionChecks(); ProtectionChecks(); MultiplierChecks(); PathChecks();
         }
         catch (Exception exception) { failed++; Console.WriteLine("FAIL unexpected exception: " + exception); }
         Console.WriteLine("Installer checks: " + passed + " passed, " + failed + " failed. Sandbox: " + work);

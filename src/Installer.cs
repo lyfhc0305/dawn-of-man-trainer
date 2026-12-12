@@ -48,10 +48,35 @@ internal static partial class Installer
     private static string Hash(string file)
     { using (SHA256 sha = SHA256.Create()) using (FileStream stream = File.OpenRead(file)) return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", ""); }
 
-    // A completed install records only the current patched hash. The transaction journal
-    // separately records both versions while an install, update, or uninstall is in flight.
-    private static bool Recorded(string manifest, string hash)
-    { return File.Exists(manifest) && File.ReadAllLines(manifest).Any(line => line.Trim() == hash); }
+    private const string ManifestVersion = "DawnTrainer install 2";
+
+    private static string InstallRecord(string patched, string original)
+    { return ManifestVersion + "\nassembly=" + patched + "\noriginal=" + original + "\n"; }
+
+    // Cecil preserves the game module ID. Old single-hash installs have no
+    // original digest, so check the identity of the pair before migrating it.
+    private static void CheckInstallRecord(string manifest, string assembly, string currentHash, string backup, string backupHash)
+    {
+        string[] lines = File.Exists(manifest) ? File.ReadAllLines(manifest) : new string[0];
+        if (lines.Length == 3 && lines[0] == ManifestVersion && lines[1] == "assembly=" + currentHash)
+        {
+            if (lines[2] == "original=" + backupHash) return;
+            throw new IOException("备份与本次安装记录的原文件哈希不匹配。请保留 DawnTrainer 目录，检查原文件备份或通过 Steam 验证游戏文件。");
+        }
+        if (lines.Length == 1 && lines[0].Trim() == currentHash)
+        {
+            using (AssemblyDefinition patched = AssemblyDefinition.ReadAssembly(assembly))
+            using (AssemblyDefinition original = AssemblyDefinition.ReadAssembly(backup))
+            {
+                if (patched.Name.FullName == original.Name.FullName && original.MainModule.Mvid != Guid.Empty &&
+                    patched.MainModule.Mvid == original.MainModule.Mvid &&
+                    patched.MainModule.AssemblyReferences.Any(a => a.Name == "DawnOfManTrainer"))
+                    return;
+            }
+            throw new IOException("旧版安装与备份的游戏版本或模块标识不匹配。请保留备份并通过 Steam 验证游戏文件。");
+        }
+        throw new IOException("游戏程序集已改变或安装清单不完整，未修改任何游戏文件。");
+    }
 
     private static MethodDefinition Method(ModuleDefinition module, string type, string method)
     {
@@ -360,13 +385,23 @@ internal static partial class Installer
         return calls.Select(reference => reference.Name).Distinct().Count() + " 个挂接入口、" + methods.Length + " 个游戏方法、" + calls.Length + " 处挂接调用";
     }
 
+    // Keep the field even when optional reconstruction cannot run. The native
+    // serializer enumerates public fields and drops unknown XML on the next save.
+    private static void PreserveTerrainField(ModuleDefinition module)
+    {
+        const string terrainType = "DawnOfMan.TerrainManager";
+        TypeDefinition terrain = module.GetType(terrainType);
+        TypeDefinition saveState = terrain == null ? null : terrain.NestedTypes.SingleOrDefault(t => t.Name == "SaveState");
+        if (saveState == null || saveState.IsValueType || saveState.HasGenericParameters ||
+            !terrain.Fields.Any(f => f.Name == "mSaveState" && !f.IsStatic && f.FieldType.FullName == saveState.FullName) ||
+            saveState.Fields.Any(f => f.Name == "DawnTrainerDepositsV1"))
+            throw new InvalidOperationException("无法安全保留新增矿点存档字段，已停止安装。请勿覆盖含新增矿点的存档。");
+        saveState.Fields.Add(new FieldDefinition("DawnTrainerDepositsV1", FieldAttributes.Public, module.TypeSystem.String));
+    }
+
     private static void TerrainHooks(ModuleDefinition module, ModuleDefinition mod)
     {
         const string terrainType = "DawnOfMan.TerrainManager";
-        CheckedField(module, terrainType, "mSaveState", terrainType + "/SaveState");
-        TypeDefinition saveState = module.GetType(terrainType).NestedTypes.Single(t => t.Name == "SaveState");
-        if (saveState.Fields.Any(f => f.Name == "DawnTrainerDepositsV1")) throw new Exception("游戏矿点存档字段已存在，请从原文件备份重新安装。");
-        saveState.Fields.Add(new FieldDefinition("DawnTrainerDepositsV1", FieldAttributes.Public, module.TypeSystem.String));
         MethodDefinition init = CheckedMethod(module, terrainType, "initEnd", "System.Boolean");
         MethodDefinition save = CheckedMethod(module, terrainType, "serialize", "System.Void", "MadrugaShared.Serializer", "MadrugaShared.SerializerState");
         MethodReference restoreHook = Hook(module, mod, "RestoreTerrainDeposits", "System.Void", terrainType);
@@ -574,6 +609,7 @@ internal static partial class Installer
     }
     internal static int Run(string[] args, string bundleDirectory)
     {
+        compatibilityIssues.Clear();
         try
         {
             string game = ResolveGamePath(args.FirstOrDefault(a => !a.StartsWith("--")), AppDomain.CurrentDomain.BaseDirectory);
@@ -617,17 +653,19 @@ internal static partial class Installer
             string backupHash = FileHash(backup);
             bool backupValid = OriginalFile(backup, backupHash);
             bool currentOriginal = OriginalFile(assembly, currentHash);
+            if (!currentOriginal)
+            {
+                if (!backupValid) throw new IOException("游戏程序集无法识别或缺少有效的原文件备份，未修改任何游戏文件。");
+                CheckInstallRecord(manifest, assembly, currentHash, backup, backupHash);
+            }
             if (uninstall)
             {
                 if (!backupValid) throw new Exception("未找到匹配的原文件备份，未执行卸载。");
-                if (!currentOriginal && !Recorded(manifest, currentHash)) throw new Exception("游戏文件在安装后发生变化，已停止还原以保护当前文件。");
                 if (!verify)
                     ApplyTransaction(managed, state, new[] { currentOriginal ? assembly : backup, null, null }, currentHash, currentOriginal ? currentHash : backupHash, "-");
                 Console.WriteLine(verify ? "卸载条件校验通过；未修改游戏文件。" : "卸载成功：游戏原文件已恢复，备份继续保留。"); return 0;
             }
             bool installed = !currentOriginal;
-            if (installed && (!Recorded(manifest, currentHash) || !backupValid))
-                throw new Exception("游戏程序集无法识别，或含有未记录的修改，未修改任何游戏文件。");
             if (!installed && File.Exists(backup) && !backupValid) throw new Exception("现有备份校验失败，请先保留并检查该备份。");
             if (!installed && backupValid && backupHash != currentHash && !StructuralOriginal(backup))
                 throw new Exception("现有原版备份属于另一游戏版本，请先保留并移走旧备份后重试；未覆盖该备份。");
@@ -664,7 +702,7 @@ internal static partial class Installer
                         ValidatePatchedBranches(check.MainModule);
                     }
                     string patchedHash = Hash(staged);
-                    WriteDurable(stagedManifest, patchedHash);
+                    WriteDurable(stagedManifest, InstallRecord(patchedHash, installed ? backupHash : currentHash));
                     if (!File.Exists(backup) || (!installed && backupHash != currentHash))
                     {
                         string candidate = Path.Combine(state, ".original-" + Guid.NewGuid().ToString("N") + ".tmp");

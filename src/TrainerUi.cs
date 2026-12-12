@@ -11,8 +11,6 @@ namespace DawnTrainer
         private UnityCanvas uiCanvas;
         private UiModel ui;
         private EntityManager uiCatalogManager;
-        private readonly Dictionary<string, UiItem> uiResources = new Dictionary<string, UiItem>();
-        private readonly Dictionary<string, UiItem> uiAnimals = new Dictionary<string, UiItem>();
         private bool uiStatusError;
         private Rect panelRect;
         private bool windowPositioned;
@@ -43,30 +41,35 @@ namespace DawnTrainer
         private void UpdateUiModel()
         {
             bool ready = WorldReady();
-            ui.CompatibilityIssues = TrainerCompatibility.Snapshot();
             if (uiCatalogManager != manager)
             {
-                uiCatalogManager = manager; ui.Resources.Clear(); ui.Animals.Clear(); uiResources.Clear(); uiAnimals.Clear();
+                uiCatalogManager = manager; ui.Resources.Clear(); ui.Animals.Clear();
                 if (manager != null)
                 {
-                    foreach (EntityType type in resources) { UiItem item = CreateUiItem(type); ui.Resources.Add(item); uiResources[item.Id] = item; }
-                    foreach (EntityType type in animals) { UiItem item = CreateUiItem(type); ui.Animals.Add(item); uiAnimals[item.Id] = item; }
+                    SafeModel("spawn.resource", delegate { ui.Resources.AddRange(resources.ConvertAll(CreateUiItem)); });
+                    SafeModel("spawn.animal", delegate { ui.Animals.AddRange(animals.ConvertAll(CreateUiItem)); });
                 }
             }
             ui.Ready = ready; ui.Page = page; ui.Search = search; ui.Category = category; ui.Location = spawnLocation;
             ui.Age = age; ui.Gender = gender; ui.Quantity = quantity; ui.AnimalQuantity = animalQuantity;
             ui.Domestic = domestic; ui.BuildHotkey = buildHotkey; ui.KillHotkey = killHotkey; ui.GiveHotkey = giveHotkey;
             ui.ResourceCount = resources.Count; ui.AnimalCount = animals.Count;
-            ui.SelectedResource = selectedResource == null ? null : selectedResource.getId();
-            ui.SelectedAnimal = selectedAnimal == null ? null : selectedAnimal.getId();
+            ui.SelectedResource = ui.SelectedAnimal = null;
+            if (selectedResource != null) SafeModel("spawn.resource", delegate { ui.SelectedResource = selectedResource.getId(); });
+            if (selectedAnimal != null) SafeModel("spawn.animal", delegate { ui.SelectedAnimal = selectedAnimal.getId(); });
             ui.ResourceScroll = resourceScroll.y; ui.AnimalScroll = animalScroll.y;
             ui.Status = statusUntil > Time.realtimeSinceStartup ? status : ready ? "准备就绪，修改仅作用于当前地图" : "修改器已加载，等待进入地图";
             ui.StatusError = uiStatusError && statusUntil > Time.realtimeSinceStartup;
             ui.Busy = jobs.Count > 0; ui.Done = ui.Total = 0; ui.TaskName = "";
             ui.CompletedName = lastSpawnName; ui.CompletedCount = lastSpawnCount;
             ui.ShowSuccess = lastSpawnUntil > Time.realtimeSinceStartup && !ui.Busy;
-            if (TrainerCompatibility.Issue("terrain.pick") == null) UpdateTerrainModel(ready);
-            else { ui.Deposits.Clear(); ui.TerrainIssue = "本项暂不可用：" + TrainerCompatibility.Issue("terrain.pick"); }
+            SafeModel("terrain.pick", delegate { UpdateTerrainModel(ready); });
+            string terrainIssue = TrainerCompatibility.Issue("terrain.pick");
+            if (terrainIssue != null)
+            {
+                ClearTerrainPlacement(); ui.Deposits.Clear(); ui.TerrainPicking = ui.TerrainPointSet = false;
+                ui.TerrainIssue = "本项暂不可用：" + terrainIssue;
+            }
             ui.SelectionCount = ui.BuildTargets = ui.KillTargets = 0; ui.SelectionName = ""; ui.KillVillagers = null; selectionSignature = "";
             if (ready)
             {
@@ -83,9 +86,10 @@ namespace DawnTrainer
                 ui.KillVillagers = SelectedVillagers(); selectionSignature = SelectionSignature();
             }
             // A pending second click expires; a kill confirmation also ends when the selection changes.
-            if (ui.ArmedAction != null && (Time.realtimeSinceStartup > armedUntil || (ui.ArmedAction == "kill" && selectionSignature != armedSignature))) ui.ArmedAction = null;
+            if (ui.ArmedAction != null && (Time.realtimeSinceStartup >= armedUntil || (ui.ArmedAction == "kill" && selectionSignature != armedSignature))) ui.ArmedAction = null;
             ui.ArmedSeconds = ui.ArmedAction == null ? 0 : Mathf.Max(1, Mathf.CeilToInt(armedUntil - Time.realtimeSinceStartup));
             UpdateFeatureModel();
+            ui.CompatibilityIssues = TrainerCompatibility.Snapshot();
         }
 
         private void UpdateSpeedRead() { ui.Speed = TransientSingleton<TimeManager>.CurrentInstance.getTimeScale(); }
@@ -100,8 +104,8 @@ namespace DawnTrainer
             quantity = ui.Quantity; animalQuantity = ui.AnimalQuantity;
             domestic = ui.Domestic; buildHotkey = ui.BuildHotkey; killHotkey = ui.KillHotkey; giveHotkey = ui.GiveHotkey;
             resourceScroll.y = ui.ResourceScroll; animalScroll.y = ui.AnimalScroll;
-            if (ui.SelectedResource != null) selectedResource = resources.Find(t => t.getId() == ui.SelectedResource);
-            if (ui.SelectedAnimal != null) selectedAnimal = animals.Find(t => t.getId() == ui.SelectedAnimal);
+            if (ui.SelectedResource != null) SafeModel("spawn.resource", delegate { selectedResource = resources.Find(t => t.getId() == ui.SelectedResource); });
+            if (ui.SelectedAnimal != null) SafeModel("spawn.animal", delegate { selectedAnimal = animals.Find(t => t.getId() == ui.SelectedAnimal); });
             selectedDeposit = ui.SelectedDeposit;
         }
 
@@ -115,7 +119,7 @@ namespace DawnTrainer
 
         private void DispatchUiAction(string action, string value)
         {
-            if (action == "close") { pickingTerrain = false; visible = false; CancelKillConfirmation(); inputBlockedUntilFrame = Time.frameCount + 1; GUI.FocusControl(null); return; }
+            if (action == "close") { pickingTerrain = false; visible = false; CancelKillConfirmation(); ui.ArmedAction = null; inputBlockedUntilFrame = Time.frameCount + 1; GUI.FocusControl(null); return; }
             if (action == "page") { pickingTerrain = false; CancelKillConfirmation(); GUI.FocusControl(null); return; }
             if (action == "confirm.arm") { armedUntil = Time.realtimeSinceStartup + 4; armedSignature = selectionSignature; return; }
             if (FeatureUiAction(action, value)) return;

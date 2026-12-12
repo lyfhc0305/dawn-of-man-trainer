@@ -18,6 +18,53 @@ namespace DawnTrainer
         { Selection s=TransientSingleton<Selection>.CurrentInstance;s.clear();if(entity!=null)s.select(entity);s.update(0); }
         private void TestGroup(string name,Action test,Action<bool,string> check)
         { try{test();}catch(Exception ex){check(false,name+": "+ex);Debug.LogError("[DawnTrainer.Test] "+name+": "+ex);} }
+        private void CheckFeatureIsolation(TimeManager time, Vector3 position, Action<bool,string> check)
+        {
+            // Exercise the actual dispatcher in the temporary world only. Never
+            // override the installer's restrictions on an incompatible build.
+            if (!isolatedTestSession || TrainerCompatibility.Snapshot().Count != 0 || jobs.Count != 0)
+                throw new InvalidOperationException("Expected a compatible, idle test session");
+            try
+            {
+                ConfigureCompatibility("speed=changed");
+                time.setTimeScale(4); Locks[0] = true; buildMultiplier = 3;
+                Reset();
+                check(!Locks[0] && buildMultiplier == 1 && time.getTimeScale() == 4,
+                    "runtime reset clears locks and multipliers even when speed cannot be changed");
+                time.setTimeScale(0);
+                EntityType resource = resources[0], animal = animals[0];
+                int before = manager.getEntityCount(resource);
+                QueueSpawn(resource, 1, position, Age.Count, Gender.Count);
+                ConfigureCompatibility("spawn.resource=changed");
+                bool blocked = false;
+                try { ProcessJobs(); } catch (InvalidOperationException) { blocked = true; }
+                check(blocked && jobs.Count == 0 && manager.getEntityCount(resource) == before,
+                    "runtime disabled resource job releases the queue without spawning");
+                blocked = false;
+                try
+                {
+                    CommitPlan(new List<SpawnJob> { new SpawnJob { Manager = manager, Type = resource,
+                        Total = 1, Remaining = 1, Position = position } }, "supply");
+                }
+                catch (InvalidOperationException) { blocked = true; }
+                check(blocked && jobs.Count == 0, "runtime supply cannot enqueue with a disabled resource API");
+                int animalBefore = manager.getEntityCount(animal);
+                QueueSpawn(animal, 1, position + new Vector3(39,0,7), Age.Adult, Gender.Male);
+                ProcessJobs();
+                check(jobs.Count == 0 && manager.getEntityCount(animal) == animalBefore + 1,
+                    "runtime animal creation still works with resources disabled");
+                ConfigureCompatibility("spawn.animal=changed");
+                QueueSpawn(resource, 1, position, Age.Count, Gender.Count);
+                ProcessJobs();
+                check(jobs.Count == 0 && manager.getEntityCount(resource) == before + 1,
+                    "runtime resource creation still works with animals disabled");
+            }
+            finally
+            {
+                ConfigureCompatibility(""); jobs.Clear(); lastSpawnUntil = 0;
+                Locks[0] = false; buildMultiplier = 1; time.setTimeScale(0);
+            }
+        }
         internal void BeginFeatureIntegration(Action<bool,string> check)
         {
             if(!isolatedTestSession)throw new InvalidOperationException("Integration tests require an isolated opt-in session");
@@ -39,6 +86,7 @@ namespace DawnTrainer
             },check);
             preferences.AutoPause=false;visible=false;overlayPause.Clear();autoPauseRequested=false;time.setTimeScale(0);
             TestGroup("terrain deposits", delegate { TerrainIntegrationChecks(check); }, check);
+            TestGroup("feature isolation", delegate { CheckFeatureIsolation(time, pos, check); }, check);
             TestGroup("reset and confirmation regression",delegate
             {
                 time.setTimeScale(8);time.realPause();Reset();

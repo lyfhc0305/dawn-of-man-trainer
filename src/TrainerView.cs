@@ -21,7 +21,7 @@ namespace DawnTrainer
 
     internal sealed partial class UiModel
     {
-        internal string Version = "2.2.0", Search = "", Quantity = "10", AnimalQuantity = "1", Status = "准备就绪";
+        internal string Version = "2.2.1", Search = "", Quantity = "10", AnimalQuantity = "1", Status = "准备就绪";
         internal readonly List<UiItem> Deposits = new List<UiItem>();
         internal string SelectedDeposit = "", TerrainPosition = "尚未选择位置", TerrainIssue = "";
         internal bool TerrainPicking, TerrainPointSet;
@@ -63,7 +63,7 @@ namespace DawnTrainer
     {
         internal Dictionary<string,string> CompatibilityIssues;
         internal string CompatibilityHint = "";
-        internal string FeatureIssue(string id) { string reason; return CompatibilityIssues != null && CompatibilityIssues.TryGetValue(TrainerCompatibility.Feature(id), out reason) ? reason : null; }
+        internal string FeatureIssue(string id) { return TrainerCompatibility.Issue(CompatibilityIssues, id); }
         internal bool HitAction(UiRect rect, string id, bool enabled)
         { string reason = FeatureIssue(id); if (reason != null && Hover(rect)) CompatibilityHint = "本项暂不可用：" + reason; return Hit(rect,id,enabled && reason == null); }
         internal float SliderAction(UiRect rect, string id, float value, float minimum, float maximum)
@@ -316,6 +316,7 @@ namespace DawnTrainer
         internal static void Render(UiCanvas c, UiModel m)
         {
             c.CompatibilityIssues = m.CompatibilityIssues; c.CompatibilityHint = "";
+            if ((m.Busy || !m.Ready) && m.ArmedAction == "reset") m.ArmedAction = null;
             bool collapsed = m.Preferences.Collapsed;
             float w = PanelWidth(collapsed), h = PanelHeight(collapsed);
             c.Fill(R(0, 0, w, h), Frame, 16);
@@ -561,7 +562,9 @@ namespace DawnTrainer
             for (int i = 0; i < 3; i++) if (Button(c, R(Right - 174 + i * 60, 337, 54, 30), "knowledge." + amounts[i], "+" + amounts[i], 0, true)) m.Emit("knowledge", amounts[i].ToString(CultureInfo.InvariantCulture));
 
             List<string[]> items = ActiveItems(m);
-            if (Section(c, 384, "正在生效 · " + items.Count + " 项", "全部关闭", "active.reset", items.Count > 0)) m.Emit("reset", "");
+            string resetLabel = m.ArmedAction == "reset" ? ConfirmLabel(m, "确认关闭") : "全部关闭";
+            bool resetClick = Section(c, 384, "正在生效 · " + items.Count + " 项", resetLabel, "active.reset", items.Count > 0 && !m.Busy);
+            if (Confirmed(m, "reset", true, resetClick)) m.Emit("reset", "");
             UiRect view = R(X0, 404, BodyW, FooterY - 8 - 404);
             if (items.Count == 0)
             {
@@ -781,7 +784,8 @@ namespace DawnTrainer
             if (location >= 0) m.Location = location;
             string primary = m.Busy ? "正在添加 " + (m.Total > 0 ? Math.Round(100f * m.Done / m.Total) : 0) + "%" : item == null ? "请先选择" : !valid ? "数量无效"
                 : (animal ? "生成 " + count + " 只" : "添加 " + count + " 件");
-            if (Button(c, R(Right - 128, ly, 128, 34), "spawn", primary, 1, item != null && valid && !m.Busy, 14)) m.Emit(animal ? "spawn.animal" : "spawn.resource", "");
+            string action = animal ? "spawn.animal" : "spawn.resource";
+            if (Button(c, R(Right - 128, ly, 128, 34), action, primary, 1, item != null && valid && !m.Busy, 14)) m.Emit(action, "");
         }
 
         // ---------- 世界 ----------

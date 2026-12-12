@@ -200,7 +200,7 @@ internal static class UiChecks
         }
         model.Preferences.Collapsed = false;
         model.Page = TrainerView.PageSettings;
-        using (CheckCanvas c = Render(model)) Check(c.Texts.Any(t => t.Text.Contains("Dawn of Man 1.8.3")) && !c.Texts.Any(t => t.Text.Contains("1.8.4")) && c.Texts.Any(t => t.Text.Contains("v2.2.0")), "settings show the supplied game version and the trainer version");
+        using (CheckCanvas c = Render(model)) Check(c.Texts.Any(t => t.Text.Contains("Dawn of Man 1.8.3")) && !c.Texts.Any(t => t.Text.Contains("1.8.4")) && c.Texts.Any(t => t.Text.Contains("v2.2.1")), "settings show the supplied game version and the trainer version");
         model.Page = TrainerView.PageHelp;
         using (CheckCanvas c = Render(model))
         {
@@ -229,7 +229,7 @@ internal static class UiChecks
         for (int page = 0; page <= TrainerView.PageHelp; page++) for (int tab = 0; tab < 3; tab++)
         {
             model.Page = page; model.SpawnTab = tab; model.TargetTab = tab % 2;
-            using (CheckCanvas c = Render(model)) noActions &= !c.Hits.Any(h => (h.Id == "kill" || h.Id == "complete" || h.Id == "spawn" || h.Id.StartsWith("rescue.", StringComparison.Ordinal) || h.Id.StartsWith("weather.", StringComparison.Ordinal)) && h.Enabled)
+            using (CheckCanvas c = Render(model)) noActions &= !c.Hits.Any(h => (h.Id == "kill" || h.Id == "complete" || h.Id == "spawn.resource" || h.Id == "spawn.animal" || h.Id.StartsWith("rescue.", StringComparison.Ordinal) || h.Id.StartsWith("weather.", StringComparison.Ordinal)) && h.Enabled)
                 && c.Hits.Where(h => h.Id.StartsWith("speed.", StringComparison.Ordinal)).All(h => !h.Enabled);
         }
         Check(noActions, "title or loading screen exposes no enabled game action on any page");
@@ -294,7 +294,14 @@ internal static class UiChecks
         model.Status = "准备就绪，修改仅作用于当前地图";
         using (CheckCanvas c = Render(model)) Check(c.Texts.Count(t => t.Rect.Y >= Height - 40 && Math.Abs(t.Rect.X - 86) < .1f) == 1, "a short notice stays on one footer line");
         actions.Clear();
-        using (CheckCanvas c = Render(model, "active.reset")) Check(actions.SequenceEqual(new[] { "reset:" }), "home list offers the same global switch-off");
+        using (CheckCanvas c = Render(model, "active.reset")) Check(actions.SequenceEqual(new[] { "confirm.arm:reset" }) && model.ArmedAction == "reset", "home reset requires confirmation");
+        model.ArmedSeconds = 4; actions.Clear();
+        using (CheckCanvas c = Render(model, "active.reset")) Check(actions.SequenceEqual(new[] { "reset:" }) &&
+            model.ArmedAction == null && c.Texts.Any(t => t.Text == "确认关闭（4）"), "home confirmation executes once and shows the deadline");
+        model.Busy = true; model.ArmedAction = "reset"; actions.Clear();
+        using (CheckCanvas c = Render(model, "active.reset")) Check(actions.Count == 0 && model.ArmedAction == null &&
+            !HitOf(c,"active.reset").Enabled && HitOf(c,"spawn.cancel").Enabled, "starting generation cancels reset and leaves the stop control available");
+        model.Busy = false; model.ArmedSeconds = 0;
         model.Page = TrainerView.PageWorld;
         using (CheckCanvas c = Render(model, "active.open")) Check(model.Page == TrainerView.PageHome, "footer count opens the active list");
         model.StorageMultiplier = model.BuildMultiplier = 1; model.Speed = 1; model.Locks[0] = model.Locks[4] = false; model.Domestic = false;
@@ -328,26 +335,26 @@ internal static class UiChecks
     {
         List<string> actions = new List<string>(); model.Action = (a, v) => actions.Add(a + ":" + v);
         model.Page = TrainerView.PageSpawn; model.SpawnTab = 0; model.Quantity = "1001";
-        using (CheckCanvas c = Render(model)) Check(c.Hits.Any(h => h.Id == "spawn" && !h.Enabled) && c.Texts.Any(t => t.Text == "请输入 1–1000 的整数"), "oversized resource count disables add and explains the range");
+        using (CheckCanvas c = Render(model)) Check(c.Hits.Any(h => h.Id == "spawn.resource" && !h.Enabled) && c.Texts.Any(t => t.Text == "请输入 1–1000 的整数"), "oversized resource count disables add and explains the range");
         model.Quantity = "abc";
-        using (CheckCanvas c = Render(model)) Check(c.Hits.Any(h => h.Id == "spawn" && !h.Enabled) && c.Texts.Any(t => t.Text == "数量无效"), "nonnumeric resource count disables add without a placeholder count");
+        using (CheckCanvas c = Render(model)) Check(c.Hits.Any(h => h.Id == "spawn.resource" && !h.Enabled) && c.Texts.Any(t => t.Text == "数量无效"), "nonnumeric resource count disables add without a placeholder count");
         model.Quantity = "100"; model.Busy = true;
-        using (CheckCanvas c = Render(model)) Check(c.Hits.Any(h => h.Id == "spawn" && !h.Enabled), "busy generation disables duplicate add");
+        using (CheckCanvas c = Render(model)) Check(c.Hits.Any(h => h.Id == "spawn.resource" && !h.Enabled), "busy generation disables duplicate add");
         model.Busy = false; model.Quantity = "10"; model.Search = "nothing matches";
         using (CheckCanvas c = Render(model)) Check(c.Hits.Any(h => h.Id == "filters.clear") && c.Texts.Any(t => t.Text == "没有找到匹配项"), "empty search offers clear filters");
         using (CheckCanvas c = Render(model, "filters.clear")) Check(model.Search == "" && model.Category == 0, "clear filters resets search and category");
         model.Search = "flint";
         using (CheckCanvas c = Render(model)) Check(c.Hits.Count(h => h.Id.StartsWith("item.", StringComparison.Ordinal)) == 6, "live ID filter finds the six flint resources");
         model.Search = ""; model.SpawnTab = 1; model.AnimalQuantity = "51";
-        using (CheckCanvas c = Render(model)) Check(c.Hits.Any(h => h.Id == "spawn" && !h.Enabled), "oversized animal count disables generation");
+        using (CheckCanvas c = Render(model)) Check(c.Hits.Any(h => h.Id == "spawn.animal" && !h.Enabled), "oversized animal count disables generation");
         model.AnimalQuantity = "1";
         actions.Clear();
-        using (CheckCanvas c = Render(model, "spawn")) Check(actions.SequenceEqual(new[] { "spawn.animal:" }), "animal primary button dispatches its intended action");
+        using (CheckCanvas c = Render(model, "spawn.animal")) Check(actions.SequenceEqual(new[] { "spawn.animal:" }), "animal primary button dispatches its intended action");
         using (CheckCanvas c = Render(model, "age.0")) Check(model.Age == 0, "animal age is selectable");
         using (CheckCanvas c = Render(model, "gender.1")) Check(model.Gender == 1, "animal gender is selectable");
         model.Age = 1; model.Gender = 2;
         model.SpawnTab = 0; actions.Clear();
-        using (CheckCanvas c = Render(model, "spawn")) Check(actions.SequenceEqual(new[] { "spawn.resource:" }), "resource primary button dispatches its intended action");
+        using (CheckCanvas c = Render(model, "spawn.resource")) Check(actions.SequenceEqual(new[] { "spawn.resource:" }), "resource primary button dispatches its intended action");
         using (CheckCanvas c = Render(model, "quantity.100")) Check(model.Quantity == "100", "quantity preset changes add quantity");
         using (CheckCanvas c = Render(model, "quantity.plus")) Check(model.Quantity == "101", "plus adds exactly one");
         using (CheckCanvas c = Render(model, "quantity.minus")) Check(model.Quantity == "100", "minus removes exactly one");
@@ -387,7 +394,7 @@ internal static class UiChecks
         {
             List<UiHit> items = c.Hits.Where(h => h.Id.StartsWith("item.", StringComparison.Ordinal)).ToList();
             Check(items.Count(h => h.Rect.H == 76) >= 8 && items.All(h => h.Rect.Y + h.Rect.H <= 438 + .1f), "catalog shows two complete rows and clips the rest above the fixed add bar");
-            UiHit add = HitOf(c, "pack.add"), spawn = HitOf(c, "spawn");
+            UiHit add = HitOf(c, "pack.add"), spawn = HitOf(c, "spawn.resource");
             Check(add != null && spawn != null && spawn.Rect.Y - (add.Rect.Y + add.Rect.H) >= 8, "pack and primary buttons are clearly separated");
         }
         model.SpawnTab = 1; model.SelectionCount = 0; model.Location = 0;
@@ -546,8 +553,8 @@ internal static class UiChecks
 
     private static void MultiplierUiChecks(UiModel model)
     {
-        Check(model.Version == "2.2.0" && model.StorageMultiplier == 1 && model.BuildMultiplier == 1 && model.CarryMultiplier == 1 && model.TransportMultiplier == 1 &&
-            model.CraftMultiplier == 1 && model.DryMultiplier == 1 && model.GatherMultiplier == 1 && model.FarmMultiplier == 1 && model.EfficiencyTab == 0, "eight integer multipliers start at 1x on the speed tab in version 2.2.0");
+        Check(model.Version == "2.2.1" && model.StorageMultiplier == 1 && model.BuildMultiplier == 1 && model.CarryMultiplier == 1 && model.TransportMultiplier == 1 &&
+            model.CraftMultiplier == 1 && model.DryMultiplier == 1 && model.GatherMultiplier == 1 && model.FarmMultiplier == 1 && model.EfficiencyTab == 0, "eight integer multipliers start at 1x on the speed tab in version 2.2.1");
         model.Page = TrainerView.PageEfficiency;
         // Speed tab first (index 0-4), then capacity tab (5-7).
         string[] keys = { "build", "craft", "dry", "gather", "farm", "storage", "carry", "transport" }; int[] maximums = { 20, 20, 20, 20, 20, 10, 10, 10 };
@@ -644,6 +651,21 @@ internal static class UiChecks
         using(CheckCanvas c=Render(model,"weather.1")) Check(actions.Count==0 && c.Hits.Where(h=>h.Id.StartsWith("weather.")).All(h=>!h.Enabled) && HitOf(c,"speed.pause").Enabled,"weather failure disables every weather tile while speed remains usable");
         model.CompatibilityIssues["speed"]="speed interface changed";
         using(CheckCanvas c=Render(model,"prefs.autopause")) Check(!HitOf(c,"prefs.autopause").Enabled && c.Hits.Where(h=>h.Id.StartsWith("speed.")).All(h=>!h.Enabled),"unavailable speed also disables automatic panel pause");
+        model.CompatibilityIssues.Clear(); model.CompatibilityIssues["spawn.resource"]="resource method changed";
+        model.Page = TrainerView.PageSpawn; model.SpawnTab = 0; actions.Clear();
+        using (CheckCanvas c = Render(model,"spawn.resource")) Check(actions.Count == 0 && !HitOf(c,"spawn.resource").Enabled &&
+            c.Texts.Any(t => t.Text == "暂不可用"), "unavailable resource generation is disabled before dispatch");
+        model.SpawnTab = 2;
+        using (CheckCanvas c = Render(model,"pack.execute")) Check(actions.Count == 0 && !HitOf(c,"pack.execute").Enabled, "unavailable resource generation also disables packs");
+        model.Page = TrainerView.PageTargets; model.TargetTab = 1;
+        using (CheckCanvas c = Render(model,"supply.building")) Check(actions.Count == 0 && !HitOf(c,"supply.building").Enabled &&
+            HitOf(c,"complete").Enabled, "building supply cannot enqueue into a disabled resource worker");
+        model.Page = TrainerView.PageSpawn; model.SpawnTab = 1;
+        using (CheckCanvas c = Render(model,"spawn.animal")) Check(actions.SequenceEqual(new[] { "spawn.animal:" }), "resource failure leaves animal generation enabled");
+        model.CompatibilityIssues.Clear(); model.CompatibilityIssues["spawn.animal"]="animal method changed"; actions.Clear();
+        using (CheckCanvas c = Render(model,"spawn.animal")) Check(actions.Count == 0 && !HitOf(c,"spawn.animal").Enabled, "animal failure disables the matching primary button");
+        model.SpawnTab = 0;
+        using (CheckCanvas c = Render(model,"spawn.resource")) Check(actions.SequenceEqual(new[] { "spawn.resource:" }), "animal failure leaves resource generation enabled");
     }
 
     private static void TerrainUiChecks(UiModel model)
