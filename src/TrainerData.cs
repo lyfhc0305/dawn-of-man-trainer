@@ -17,7 +17,7 @@ namespace DawnTrainer
         public static Dictionary<string,string> Snapshot() { return new Dictionary<string,string>(issues); }
         public static string Feature(string action)
         {
-            if (action.StartsWith("terrain.", StringComparison.Ordinal) || action.StartsWith("deposit.", StringComparison.Ordinal)) return "terrain";
+            if (action.StartsWith("terrain.", StringComparison.Ordinal) || action.StartsWith("deposit.", StringComparison.Ordinal)) return "terrain.place";
             if (action.StartsWith("lock.", StringComparison.Ordinal) || action == "stats.all" || action == "domestic") return "locks";
             if (action.StartsWith("multiplier.", StringComparison.Ordinal)) {
                 string[] parts = action.Split('.'); string kind = parts.Length > 1 ? parts[1] : "";
@@ -34,14 +34,23 @@ namespace DawnTrainer
             if (action.StartsWith("kill", StringComparison.Ordinal)) return "kill";
             return action;
         }
-        public static string Issue(string action)
-        { string reason; return issues.TryGetValue(Feature(action), out reason) ? reason : null; }
+        public static string Issue(string action) { return Issue(issues, action); }
+        // The canvas, hotkeys and queued actions must see the same dependencies.
+        internal static string Issue(IDictionary<string,string> availableIssues, string action)
+        {
+            if (availableIssues == null) return null;
+            string key = Feature(action), reason;
+            if (availableIssues.TryGetValue(key, out reason)) return reason;
+            if (key == "terrain.place" && availableIssues.TryGetValue("terrain", out reason)) return reason;
+            if (key == "supply.building" && availableIssues.TryGetValue("spawn.resource", out reason)) return reason;
+            return null;
+        }
         public static void Require(string action)
         { string reason = Issue(action); if (reason != null) throw new InvalidOperationException("本项暂不可用：" + reason); }
         public static bool RecordFailure(string action, Exception error)
         {
             Exception cause = error.GetBaseException();
-            if (!(cause is MissingMemberException) && !(cause is TypeLoadException) && !(cause is InvalidProgramException) && !(cause is BadImageFormatException)) return false;
+            if (!(cause is MemberAccessException) && !(cause is TypeLoadException) && !(cause is InvalidProgramException) && !(cause is BadImageFormatException)) return false;
             issues[Feature(action)] = "游戏接口已改变：" + cause.Message; return true;
         }
     }

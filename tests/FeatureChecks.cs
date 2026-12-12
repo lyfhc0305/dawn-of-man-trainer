@@ -15,6 +15,18 @@ internal static class FeatureChecks
         check(refused,"unavailable action is rejected before it can execute");
         check(!TrainerCompatibility.RecordFailure("rescue.health",new InvalidOperationException("no selection")) && TrainerCompatibility.Issue("rescue.health")==null,"ordinary selection failures do not disable a feature");
         check(TrainerCompatibility.RecordFailure("rescue.health",new MissingMethodException("updated API")) && TrainerCompatibility.Issue("rescue.all")!=null && TrainerCompatibility.Issue("repair.building")==null,"runtime interface failures disable only the affected feature group");
+        TrainerCompatibility.Configure("terrain.place=collision changed\nspawn.resource=resource changed");
+        check(TrainerCompatibility.Issue("terrain.pick") != null && TrainerCompatibility.Issue("terrain.add") != null &&
+            TrainerCompatibility.Issue("terrain") == null, "placement-only failure never disables deposit persistence");
+        check(Throws(delegate { TrainerCompatibility.Require("supply.building"); }) &&
+            Throws(delegate { TrainerCompatibility.Require("pack.execute"); }) && TrainerCompatibility.Issue("spawn.animal") == null,
+            "resource failure blocks dependent batches and leaves animal spawning available");
+        TrainerCompatibility.Configure("supply.building=missing materials");
+        check(TrainerCompatibility.Issue("spawn.resource") == null && TrainerCompatibility.Issue("pack.execute") == null,
+            "a missing building API does not disable regular resources or packs");
+        check(TrainerCompatibility.RecordFailure("spawn.animal",new MethodAccessException("private")) &&
+            TrainerCompatibility.Issue("spawn.resource") == null && TrainerCompatibility.Issue("spawn.animal") != null,
+            "access errors are isolated like missing members");
         TrainerCompatibility.Configure("");
         check(TrainerCompatibility.Snapshot().Count==0,"a fresh compatibility check clears stale unavailable states");
         check(ProductionPolicy.ValidMultiplier(1,10)&&ProductionPolicy.ValidMultiplier(10,10)&&ProductionPolicy.ValidMultiplier(20,20),"multipliers accept integral minimum and maximum values");

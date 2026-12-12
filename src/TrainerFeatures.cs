@@ -39,8 +39,8 @@ namespace DawnTrainer
             int amount;
             if (Int32.TryParse(quantity, out amount) && amount >= 1 && amount <= 1000) preferences.Quantity = quantity;
             if (Int32.TryParse(animalQuantity, out amount) && amount >= 1 && amount <= 50) preferences.AnimalQuantity = animalQuantity;
-            if (selectedResource != null) preferences.Resource = selectedResource.getId();
-            if (selectedAnimal != null) preferences.Animal = selectedAnimal.getId();
+            if (selectedResource != null) SafeModel("spawn.resource", delegate { preferences.Resource = selectedResource.getId(); });
+            if (selectedAnimal != null) SafeModel("spawn.animal", delegate { preferences.Animal = selectedAnimal.getId(); });
             string text = preferences.Serialize(); if (text == lastPreferenceText) return;
             try { preferences.Save(preferencePath); lastPreferenceText = text; }
             catch (Exception ex) { nextPreferenceSave += 15; Debug.LogWarning("[DawnTrainer] Save preferences: " + ex.Message); }
@@ -213,6 +213,7 @@ namespace DawnTrainer
         }
         private void CommitPlan(List<SpawnJob> plan, string label)
         {
+            TrainerCompatibility.Require("spawn.resource");
             if (jobs.Count > 0) throw new InvalidOperationException("请等当前添加完成");
             List<SupplyLine> lines = new List<SupplyLine>(); HashSet<string> available = new HashSet<string>();
             foreach (EntityType r in resources) available.Add(r.getId());
@@ -259,10 +260,7 @@ namespace DawnTrainer
         {
             if (TrainerCompatibility.Issue(key) != null) return;
             try { read(); }
-            catch (Exception error) {
-                if (!TrainerCompatibility.RecordFailure(key,error)) throw;
-                if (key.StartsWith("spawn.",StringComparison.Ordinal)) { jobs.Clear(); lastSpawnUntil=0; Report(new InvalidOperationException("此项游戏接口已改变，已停止后续生成")); }
-            }
+            catch (Exception error) { if (!TrainerCompatibility.RecordFailure(key,error)) throw; }
         }
         private void UpdateVisitorModel()
         {

@@ -9,18 +9,19 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("人类黎明修改器安装程序")]
 [assembly: AssemblyProduct("Dawn of Man Trainer")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.2.1.0")]
+[assembly: AssemblyFileVersion("2.2.1.0")]
 
 internal sealed class InstallerResult
 {
     internal int ExitCode;
     internal string Output;
+    internal string Warning;
 }
 
 internal static class InstallerHost
 {
-    internal const string Version = "2.2.0";
+    internal const string Version = "2.2.1";
     private const string ResourcePrefix = "DawnTrainer.Bundle.";
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -111,8 +112,9 @@ internal static class InstallerHost
                     using (FileStream file = new FileStream(Path.Combine(temporaryBundle, "DawnOfManTrainer.dll"), FileMode.CreateNew, FileAccess.Write, FileShare.None))
                         resource.CopyTo(file);
                 }
-                int exitCode = RunEngine(args, temporaryBundle);
-                return new InstallerResult { ExitCode = exitCode, Output = capture.ToString() };
+                InstallerResult result = RunEngine(args, temporaryBundle);
+                result.Output = capture.ToString();
+                return result;
             }
             catch (Exception error)
             {
@@ -133,9 +135,10 @@ internal static class InstallerHost
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int RunEngine(string[] args, string bundle)
+    private static InstallerResult RunEngine(string[] args, string bundle)
     {
-        return Installer.Run(args, bundle);
+        int exitCode = Installer.Run(args, bundle);
+        return new InstallerResult { ExitCode = exitCode, Warning = Installer.CompatibilityWarning };
     }
 
     internal static string ReadGuide()

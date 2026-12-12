@@ -13,7 +13,7 @@ namespace DawnTrainer
     // All game work runs on Unity's main thread. No remote endpoints or injection service.
     public sealed partial class Trainer : MonoBehaviour
     {
-        public const string Version = "2.2.0";
+        public const string Version = "2.2.1";
         private static Trainer instance;
         internal static readonly bool[] Locks = new bool[7];
         private static readonly HashSet<Stat> lockedStats = new HashSet<Stat>();
@@ -159,7 +159,8 @@ namespace DawnTrainer
                 lockedStats.Clear();
                 jobs.Clear();
                 actions.Clear();
-                if (manager != null) { manager = null; resources.Clear(); animals.Clear(); }
+                if (manager != null) { manager = null; resources.Clear(); animals.Clear(); selectedResource = selectedAnimal = null; }
+                if (ui != null) ui.ArmedAction = null;
                 return;
             }
             EntityManager current = TransientSingleton<EntityManager>.CurrentInstance;
@@ -175,11 +176,10 @@ namespace DawnTrainer
                 manager = current;
                 lockedStats.Clear(); jobs.Clear(); actions.Clear();
                 resources.Clear(); animals.Clear();
-                EntityTypeManager types = TransientSingleton<EntityTypeManager>.CurrentInstance;
-                resources.AddRange(types.getTypeEntities<ResourceType>() ?? new List<EntityType>());
-                animals.AddRange(types.getTypeEntities<AnimalType>() ?? new List<EntityType>());
-                selectedResource = resources.Find(t => t.getId() == preferences.Resource) ?? (resources.Count > 0 ? resources[0] : null);
-                selectedAnimal = animals.Find(t => t.getId() == preferences.Animal) ?? (animals.Count > 0 ? animals[0] : null);
+                selectedResource = selectedAnimal = null;
+                if (ui != null) ui.ArmedAction = null;
+                SafeModel("spawn.resource", LoadResourceCatalog);
+                SafeModel("spawn.animal", LoadAnimalCatalog);
                 Debug.Log("[DawnTrainer] Catalog: " + resources.Count + " resources; " + animals.Count + " animals");
             }
             SafeModel("selection", ObserveKillConfirmation);
@@ -188,7 +188,21 @@ namespace DawnTrainer
             SafeModel("lock.0", RefreshLocks);
             while (actions.Count > 0) { try { actions.Dequeue()(); } catch (Exception ex) { Report(ex); } }
             SafeModel("hotkeys", HandleHotkeys);
-            if (jobs.Count > 0) SafeModel("spawn.resource", ProcessJobs);
+            if (jobs.Count > 0) ProcessJobs();
+        }
+
+        private void LoadResourceCatalog()
+        {
+            List<EntityType> types = TransientSingleton<EntityTypeManager>.CurrentInstance.getTypeEntities<ResourceType>();
+            if (types != null) resources.AddRange(types);
+            selectedResource = resources.Find(t => t.getId() == preferences.Resource) ?? (resources.Count > 0 ? resources[0] : null);
+        }
+
+        private void LoadAnimalCatalog()
+        {
+            List<EntityType> types = TransientSingleton<EntityTypeManager>.CurrentInstance.getTypeEntities<AnimalType>();
+            if (types != null) animals.AddRange(types);
+            selectedAnimal = animals.Find(t => t.getId() == preferences.Animal) ?? (animals.Count > 0 ? animals[0] : null);
         }
 
         private void InitializeWorldSpeed()
@@ -373,6 +387,7 @@ namespace DawnTrainer
 
         internal void QueueSpawn(EntityType type, int amount, Vector3 position, Age spawnAge, Gender spawnGender)
         {
+            TrainerCompatibility.Require(SpawnFeature(type));
             if (jobs.Count > 0) throw new InvalidOperationException("请等当前添加完成");
             lastSpawnUntil = 0;
             batchTotal = amount; batchDone = 0; batchLabel = type.getName();
@@ -380,44 +395,62 @@ namespace DawnTrainer
             Notify("正在添加 " + type.getName() + " × " + amount);
         }
 
+        private static string SpawnFeature(EntityType type)
+        { return type is AnimalType ? "spawn.animal" : "spawn.resource"; }
+
         private void ProcessJobs()
         {
             if (jobs.Count == 0) return;
             SpawnJob job = jobs.Peek();
             if (manager != job.Manager) { jobs.Clear(); return; }
+            string key = SpawnFeature(job.Type);
             try
             {
-                int batch = Math.Min(job.Type is AnimalType ? 2 : 12, job.Remaining);
-                for (int i = 0; i < batch; i++)
-                {
-                    Vector2 offset = UnityEngine.Random.insideUnitCircle * (job.Type is AnimalType ? 4f : 1.6f);
-                    Vector3 position = job.Position + new Vector3(offset.x, 0, offset.y);
-                    ResourceType resource = job.Type as ResourceType;
-                    if (resource != null)
-                    {
-                        Resource created = manager.createResourceOnFloor(resource, position);
-                        TransientSingleton<KnowledgeManager>.CurrentInstance.onResourceAcquired(resource, created.getPosition());
-                    }
-                    else
-                    {
-                        Animal created = manager.createEntityOnFloor<Animal>(job.Type, new EntityParameters(position, Quaternion.identity, job.Age, job.Gender));
-                        if (created.getTeam() == Team.Player) TransientSingleton<KnowledgeManager>.CurrentInstance.onNewResidentAnimal(created);
-                        created.onSpawn();
-                    }
-                    job.Remaining--; batchDone++;
-                }
-                if (job.Remaining == 0)
-                {
-                    jobs.Dequeue();
-                    TransientSingleton<GameGuiManager>.CurrentInstance.requestRefresh();
-                    if (jobs.Count == 0)
-                    {
-                        lastSpawnName = batchLabel; lastSpawnCount = batchTotal; lastSpawnUntil = Time.realtimeSinceStartup + 6;
-                        Notify("已添加 " + batchLabel + " × " + batchTotal);
-                    }
-                }
+                // Never silently skip a disabled job. An in-flight batch must
+                // release the busy state even if a dependency fails mid-frame.
+                TrainerCompatibility.Require(key);
+                if (key == "spawn.animal") ProcessSpawnBatch(job, 2, 4f, SpawnAnimal);
+                else ProcessSpawnBatch(job, 12, 1.6f, SpawnResource);
             }
-            catch { jobs.Clear(); throw; }
+            catch (Exception error)
+            {
+                jobs.Clear(); lastSpawnUntil = 0;
+                TrainerCompatibility.RecordFailure(key, error);
+                throw;
+            }
+        }
+
+        private void SpawnResource(SpawnJob job, Vector3 position)
+        {
+            ResourceType resource = (ResourceType)job.Type;
+            Resource created = manager.createResourceOnFloor(resource, position);
+            TransientSingleton<KnowledgeManager>.CurrentInstance.onResourceAcquired(resource, created.getPosition());
+        }
+
+        private void SpawnAnimal(SpawnJob job, Vector3 position)
+        {
+            Animal created = manager.createEntityOnFloor<Animal>(job.Type, new EntityParameters(position, Quaternion.identity, job.Age, job.Gender));
+            if (created.getTeam() == Team.Player) TransientSingleton<KnowledgeManager>.CurrentInstance.onNewResidentAnimal(created);
+            created.onSpawn();
+        }
+
+        private void ProcessSpawnBatch(SpawnJob job, int limit, float radius, Action<SpawnJob, Vector3> spawn)
+        {
+            int count = Math.Min(limit, job.Remaining);
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 offset = UnityEngine.Random.insideUnitCircle * radius;
+                spawn(job, job.Position + new Vector3(offset.x, 0, offset.y));
+                job.Remaining--; batchDone++;
+            }
+            if (job.Remaining != 0) return;
+            jobs.Dequeue();
+            TransientSingleton<GameGuiManager>.CurrentInstance.requestRefresh();
+            if (jobs.Count == 0)
+            {
+                lastSpawnName = batchLabel; lastSpawnCount = batchTotal; lastSpawnUntil = Time.realtimeSinceStartup + 6;
+                Notify("已添加 " + batchLabel + " × " + batchTotal);
+            }
         }
 
         private void Reset()
@@ -426,11 +459,22 @@ namespace DawnTrainer
             lastSpawnUntil = 0;
             Array.Clear(Locks, 0, Locks.Length); lockedStats.Clear(); domestic = buildHotkey = killHotkey = giveHotkey = false;
             jobs.Clear(); CancelKillConfirmation(); ResetMultipliers(); lastRunningSpeed = 1;
+            SafeModel("speed", ResetWorldSpeed);
+            if (TrainerCompatibility.Issue("speed") != null)
+            {
+                overlayPause.Clear(); autoPauseRequested = false;
+                Notify("其他修改已关闭，游戏速度接口不可用，无法恢复 1×");
+                return;
+            }
+            Notify(overlayPause.ResetPending ? "已全部关闭，关闭菜单后恢复 1×"
+                : overlayPause.Owns ? "已全部关闭，关闭面板后恢复 1×" : "已全部关闭，速度恢复 1×");
+        }
+
+        private void ResetWorldSpeed()
+        {
             TimeManager time = TransientSingleton<TimeManager>.CurrentInstance;
             float? speed = overlayPause.ResetSpeed(time.isRealPaused(), visible && preferences.AutoPause);
             if (speed.HasValue) time.setTimeScale(speed.Value);
-            Notify(overlayPause.ResetPending ? "已全部关闭，关闭菜单后恢复 1×"
-                : overlayPause.Owns ? "已全部关闭，关闭面板后恢复 1×" : "已全部关闭，速度恢复 1×");
         }
 
         private void OnDestroy()
@@ -445,7 +489,12 @@ namespace DawnTrainer
         private void DiagnosticTick()
         {
             // Explicit opt-in integration checks in a new, unsaved world only.
-            if (Time.realtimeSinceStartup - diagnosticStart > 180) { Debug.LogError("[DawnTrainer.Test] TIMEOUT"); diagnostic = false; return; }
+            if (Time.realtimeSinceStartup - diagnosticStart > 180)
+            {
+                Debug.LogError("[DawnTrainer.Test] TIMEOUT"); diagnostic = false;
+                if (Array.IndexOf(Environment.GetCommandLineArgs(), "--trainer-test-quit") >= 0) Application.Quit();
+                return;
+            }
             GameManager gm = Singleton<GameManager>.Instance;
             if (diagnosticPhase == 0 && gm.getCurrentGameStateId() == "GameStateTitle" && (bool)gameReady.GetValue(gm))
             {
@@ -472,6 +521,7 @@ namespace DawnTrainer
                     diagnostic = false; visible = true; page = TrainerView.PageTargets;
                     Reset(); TransientSingleton<TimeManager>.CurrentInstance.fakePause();
                     Notify("自检完成，当前为未保存的测试地图");
+                    if (Array.IndexOf(Environment.GetCommandLineArgs(), "--trainer-test-quit") >= 0) Application.Quit();
                 }
             }
         }

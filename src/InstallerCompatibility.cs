@@ -8,6 +8,17 @@ using Mono.Cecil.Cil;
 internal static partial class Installer
 {
     private static readonly Dictionary<string,string> compatibilityIssues = new Dictionary<string,string>();
+    internal static string CompatibilityWarning
+    {
+        get
+        {
+            if (compatibilityIssues.ContainsKey("terrain"))
+                return "新增矿点记录会保留，但无法重建矿点。请勿加载并覆盖含新增矿点的存档。";
+            if (compatibilityIssues.ContainsKey("terrain.place"))
+                return "暂时无法选址和添加新矿点，已有新增矿点的保存和重建功能仍保留。详情请查看日志。";
+            return compatibilityIssues.Count == 0 ? null : "部分功能暂不可用。请查看日志中的功能名称及原因。";
+        }
+    }
     private static bool StructuralOriginal(string path)
     {
         try
@@ -37,12 +48,15 @@ internal static partial class Installer
                 using (ModuleDefinition candidate = ModuleDefinition.ReadModule(bytes, new ReaderParameters { InMemory=true, AssemblyResolver=module.AssemblyResolver }))
                 { patch(candidate, mod); ExpandPatchedBranches(candidate); using (MemoryStream verified = new MemoryStream()) candidate.Write(verified); }
             }
-            patch(module, mod);
         }
         catch (Exception error) {
             if (error.GetBaseException().Message.StartsWith("功能库缺少",StringComparison.Ordinal)) throw;
             compatibilityIssues[key] = error.GetBaseException().Message.Replace("，未修改任何游戏文件。","");
+            return;
         }
+        // Any unexpected failure during the actual edit must abort the whole
+        // in-memory build, never publish a partially applied hook group.
+        patch(module, mod);
     }
 
     private static IEnumerable<TypeDefinition> CompatibilityTypes(TypeDefinition type)
@@ -64,6 +78,11 @@ internal static partial class Installer
         return type.FullName;
     }
 
+    private static bool PublicType(TypeDefinition type)
+    {
+        return type != null && (type.IsNested ? type.IsNestedPublic && PublicType(type.DeclaringType) : type.IsPublic);
+    }
+
     private static void ValidateMembers(ModuleDefinition game, ModuleDefinition mod, params string[] entryPoints)
     {
         TypeDefinition trainer = mod.GetType("DawnTrainer.Trainer");
@@ -78,15 +97,22 @@ internal static partial class Installer
                 MemberReference member = instruction.Operand as MemberReference; if (member == null) continue;
                 MethodReference call = member as MethodReference;
                 MethodDefinition local;
-                if (call != null && own.TryGetValue(call.FullName, out local)) { pending.Push(local); continue; }
-                TypeReference owner = member.DeclaringType;
+                if (call != null && own.TryGetValue(call.GetElementMethod().FullName, out local)) { pending.Push(local); continue; }
+                TypeReference owner = member as TypeReference ?? member.DeclaringType;
                 if (owner == null || owner.Scope.Name != game.Assembly.Name.Name) continue;
                 TypeDefinition type = game.GetType(owner.GetElementType().FullName);
-                if (type == null) throw new InvalidOperationException("类型已改变：" + owner.FullName);
-                if (call != null && !type.Methods.Any(m => m.Name == call.Name && m.HasThis == call.HasThis && BoundType(m.ReturnType,owner,call) == BoundType(call.ReturnType,owner,call) && m.Parameters.Select(p => BoundType(p.ParameterType,owner,call)).SequenceEqual(call.Parameters.Select(p => BoundType(p.ParameterType,owner,call)))))
+                if (!PublicType(type)) throw new InvalidOperationException("类型已改变或无法访问：" + owner.FullName);
+                if (call != null && !type.Methods.Any(m => m.IsPublic && m.Name == call.Name && m.HasThis == call.HasThis &&
+                    m.GenericParameters.Count == call.GetElementMethod().GenericParameters.Count &&
+                    BoundType(m.ReturnType,owner,call) == BoundType(call.ReturnType,owner,call) &&
+                    m.Parameters.Select(p => BoundType(p.ParameterType,owner,call)).SequenceEqual(call.Parameters.Select(p => BoundType(p.ParameterType,owner,call)))))
                     throw new InvalidOperationException("接口已改变：" + call.DeclaringType.Name + "." + call.Name);
                 FieldReference field = member as FieldReference;
-                if (field != null && !type.Fields.Any(f => f.Name == field.Name && BoundType(f.FieldType,owner,null) == BoundType(field.FieldType,owner,null)))
+                bool staticField = instruction.OpCode == OpCodes.Ldsfld || instruction.OpCode == OpCodes.Ldsflda || instruction.OpCode == OpCodes.Stsfld;
+                bool write = instruction.OpCode == OpCodes.Stfld || instruction.OpCode == OpCodes.Stsfld;
+                if (field != null && !type.Fields.Any(f => f.IsPublic && f.Name == field.Name && !f.IsLiteral &&
+                    (instruction.OpCode == OpCodes.Ldtoken || f.IsStatic == staticField) && (!write || !f.IsInitOnly) &&
+                    BoundType(f.FieldType,owner,null) == BoundType(field.FieldType,owner,null)))
                     throw new InvalidOperationException("字段已改变：" + field.DeclaringType.Name + "." + field.Name);
             }
         }
@@ -94,12 +120,12 @@ internal static partial class Installer
 
     private static void Patch(ModuleDefinition module, ModuleDefinition mod)
     {
-        compatibilityIssues.Clear();
         if(mod.GetType("DawnTrainer.Trainer").Methods.Any(m=>m.Name=="Ready")) {
             CheckedField(module,"DawnOfMan.GameManager","mReady","System.Boolean");
             ValidateMembers(module,mod,"Ready","WorldReady");
         }
         PatchCore(module, mod);
+        PreserveTerrainField(module);
         OptionalPatch(module, mod, "locks", delegate(ModuleDefinition game, ModuleDefinition library) { ValidateMembers(game,library,"RefreshLocks"); StatHooks(game,library); });
         OptionalPatch(module, mod, "capacity", delegate(ModuleDefinition game, ModuleDefinition library) { ValidateMembers(game,library,"PrepareSlot","ResourceCarrySlots","ResourceCarrySpace"); CapacityHooks(game,library); });
         OptionalPatch(module, mod, "build_speed", delegate(ModuleDefinition game, ModuleDefinition library) { ValidateMembers(game,library,"ScaleBuildWork"); BuildSpeedHooks(game,library); });
@@ -109,7 +135,7 @@ internal static partial class Installer
             OptionalPatch(module, mod, key, delegate(ModuleDefinition game, ModuleDefinition library) { ValidateMembers(game,library,key=="dry_speed" ? "ScaleDryWork" : "ScaleWork"); WorkGroupHooks(game, library, key); });
         }
         OptionalPatch(module, mod, "terrain", delegate(ModuleDefinition game, ModuleDefinition library) {
-            ValidateMembers(game, library, "RestoreTerrainDeposits", "SaveTerrainDeposits", "NativeTerrainMinables", "AddTerrainDeposit", "TickTerrainPlacement", "UpdateTerrainModel");
+            ValidateMembers(game, library, "RestoreTerrainDeposits", "SaveTerrainDeposits", "NativeTerrainMinables");
             if (library.GetType("DawnTrainer.Trainer").Methods.Any(m => m.Name == "AddTerrainDeposit")) {
                 string[][] fields = {new[] {"DawnOfMan.TerrainManager","mPropModelHelper","DawnOfMan.PropModelHelper"},new[] {"DawnOfMan.Minable","mSaveState","DawnOfMan.Minable/SaveState"},
                     new[] {"DawnOfMan.PropModelHelper","mModels","System.Collections.Generic.List`1<UnityEngine.GameObject>"},new[] {"DawnOfMan.PropModelHelper","mVariations","System.Collections.Generic.List`1<DawnOfMan.ModelVariations>"},new[] {"DawnOfMan.PropModelHelper","mExtraMaterials","MadrugaShared.ObjectList`1<UnityEngine.Material>"},
@@ -124,10 +150,18 @@ internal static partial class Installer
             }
             TerrainHooks(game, library);
         });
+        // Placement and its UI need the catalog, camera and collision APIs.
+        // A change to any of those must leave the saved deposits functional.
+        if (!compatibilityIssues.ContainsKey("terrain"))
+        {
+            try { ValidateMembers(module, mod, "AddTerrainDeposit", "TickTerrainPlacement", "UpdateTerrainModel"); }
+            catch (Exception error) { compatibilityIssues["terrain.place"] = error.GetBaseException().Message; }
+        }
         string[][] actions = {
-            new[] { "complete", "CompleteSelected" }, new[] { "kill", "KillSelected" }, new[] { "knowledge", "AddKnowledge" },
-            new[] { "spawn.resource", "QueueResource", "ProcessJobs" }, new[] { "spawn.animal", "QueueAnimal", "ProcessJobs" },
-            new[] { "speed", "SetSpeed", "TogglePause", "SyncOverlayPause", "UpdateSpeedRead", "InitializeWorldSpeed" }, new[] { "rescue.health", "RescueSelected" }, new[] { "rescue.all", "RescueSelected" },
+            new[] { "complete", "CompleteSelected" }, new[] { "kill", "KillSelected" },
+            new[] { "spawn.resource", "LoadResourceCatalog", "CreateUiItem", "QueueResource", "SpawnResource", "ProcessSpawnBatch" },
+            new[] { "spawn.animal", "LoadAnimalCatalog", "CreateUiItem", "QueueAnimal", "SpawnAnimal", "ProcessSpawnBatch" },
+            new[] { "speed", "SetSpeed", "TogglePause", "SyncOverlayPause", "UpdateSpeedRead", "InitializeWorldSpeed", "ResetWorldSpeed" }, new[] { "rescue.health", "RescueSelected" }, new[] { "rescue.all", "RescueSelected" },
             new[] { "repair.building", "RepairSelected" }, new[] { "tame", "TameSelected" },
             new[] { "supply.building", "SupplyBuildings" }, new[] { "repair.resource", "RepairSelected" },
             new[] { "invite.migrant", "Invite" }, new[] { "invite.trader", "Invite" }, new[] { "weather", "UpdateWeatherRead", "ChangeWeather" }, new[] { "knowledge", "AddKnowledge", "UpdateKnowledgeRead" }
@@ -147,6 +181,7 @@ internal static partial class Installer
             il.InsertBefore(first, il.Create(OpCodes.Ldstr, manifest)); il.InsertBefore(first, il.Create(OpCodes.Call, module.ImportReference(configure)));
         }
         foreach (var issue in compatibilityIssues) Console.WriteLine("该项暂不可用 [" + issue.Key + "]：" + issue.Value);
+        if (CompatibilityWarning != null) Console.WriteLine("兼容性提示：" + CompatibilityWarning);
     }
     private static string CompatibilityKey(string action)
     { return action.StartsWith("rescue.") ? "rescue" : action.StartsWith("repair.") ? "repair" : action.StartsWith("invite.") ? "visitors" : action; }

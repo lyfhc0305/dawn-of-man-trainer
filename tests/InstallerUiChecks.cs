@@ -156,6 +156,37 @@ internal static class InstallerUiChecks
             "real asynchronous verification completes and restores the UI");
         Check(before == Snapshot(fixture) && sourceHash == Hash(original),
             "verification leaves every fixture file and original source assembly unchanged");
+        // Exercise the warning all the way through the embedded installer,
+        // background worker and actual status label. Only edit the fixture.
+        string copy = Path.Combine(managed, "Assembly-CSharp.dll");
+        using (var resolver = new Mono.Cecil.DefaultAssemblyResolver())
+        {
+            resolver.AddSearchDirectory(sourceManaged);
+            using (var game = Mono.Cecil.AssemblyDefinition.ReadAssembly(original,
+                new Mono.Cecil.ReaderParameters { AssemblyResolver = resolver, InMemory = true }))
+            {
+                foreach (var method in game.MainModule.GetType("DawnOfMan.Minable").Methods)
+                    if (method.Name == "getAmount") method.IsPrivate = true;
+                game.Write(copy);
+            }
+        }
+        before = Snapshot(fixture);
+        preflight = InstallerHost.Execute(fixture, "verify");
+        Check(preflight.ExitCode == 0 && preflight.Warning != null && preflight.Warning.Contains("无法重建"),
+            "verification returns the terrain save warning to the host");
+        Invoke(window, "BeginOperation", "verify");
+        wait.Restart();
+        while (Field<bool>(window, "busy") && wait.Elapsed < TimeSpan.FromSeconds(25))
+        {
+            Application.DoEvents();
+            Thread.Sleep(10);
+        }
+        Application.DoEvents();
+        Check(!Field<bool>(window, "busy") && ActionsEnabled(window, true) && Field<string>(window, "statusKind") == "warning"
+            && Field<Label>(window, "statusDescription").Text.Contains("请勿")
+            && Field<Label>(window, "statusTitle").Text.Contains("部分功能受限"),
+            "a successful verification with disabled deposit restoration visibly warns against overwriting saves");
+        Check(before == Snapshot(fixture) && sourceHash == Hash(original), "warning verification is read-only");
     }
 
     private static void EnvironmentDiscoveryCheck(string expectedGame)

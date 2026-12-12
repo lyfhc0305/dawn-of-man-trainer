@@ -500,7 +500,7 @@ internal sealed class InstallerWindow : Form
         }
         else if (operation == "uninstall")
         {
-            if (MessageBox.Show(this, "卸载将恢复游戏原文件，停用修改器。请先退出游戏。\r\n\r\n游戏目录：\r\n" + gamePath + "\r\n\r\n确认卸载？", "确认卸载修改器", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (MessageBox.Show(this, "卸载将恢复游戏原文件，停用修改器。请先退出游戏。\r\n卸载后无法重建新增矿点，请勿覆盖含新增矿点的存档。\r\n\r\n游戏目录：\r\n" + gamePath + "\r\n\r\n确认卸载？", "确认卸载修改器", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         }
         string operationName = operation == "install" ? "安装 / 更新" : operation == "uninstall" ? "卸载" : "验证安装";
         SetBusy(true, true);
@@ -522,7 +522,9 @@ internal sealed class InstallerWindow : Form
             bool succeeded = result != null && result.ExitCode == 0;
             if (succeeded)
             {
-                if (operation == "install")
+                if (!String.IsNullOrEmpty(result.Warning))
+                    SetStatus(operationName + "完成，部分功能受限", result.Warning, Color.DarkOrange, "warning");
+                else if (operation == "install")
                     SetStatus("安装 / 更新完成", "现在可以启动游戏。进入地图后，按 F11 打开修改器。\r\n您也可以点击“打开游戏目录”查看游戏位置。", Green, "success");
                 else if (operation == "uninstall")
                     SetStatus("卸载完成", "游戏原文件已恢复。下次启动游戏时，修改器将不再加载。", Green, "success");
@@ -616,7 +618,7 @@ internal sealed class InstallerWindow : Form
             pen.EndCap = LineCap.Round;
             if (statusKind == "ready" || statusKind == "success")
                 e.Graphics.DrawLines(pen, new PointF[] { new PointF(11, 20), new PointF(17, 26), new PointF(28, 14) });
-            else if (statusKind == "error")
+            else if (statusKind == "error" || statusKind == "warning")
             {
                 e.Graphics.DrawLine(pen, 20, 11, 20, 22);
                 e.Graphics.DrawLine(pen, 20, 27, 20, 27.5F);

@@ -67,6 +67,17 @@ $installedHash = FileHash $assembly
 Check ($installedHash -ne $originalHash) 'install patches sandbox assembly'
 Check ((FileHash (Join-Path $sandbox 'DawnTrainer\Assembly-CSharp.dll.original')) -eq $originalHash) 'install preserves original backup'
 Check ((FileHash $plugin) -eq (FileHash (Join-Path $PSScriptRoot 'DawnOfManTrainer.dll'))) 'installed plugin equals embedded current build'
+$record = Join-Path $sandbox 'DawnTrainer\installed.sha256'
+$lines = [IO.File]::ReadAllLines($record)
+Check ($lines.Length -eq 3 -and $lines[0] -eq 'DawnTrainer install 2' -and $lines[1] -eq "assembly=$installedHash" -and $lines[2] -eq "original=$originalHash") 'manifest matches installed assembly and original'
+$goodRecord = [IO.File]::ReadAllBytes($record)
+[IO.File]::WriteAllLines($record, @($lines[0], $lines[1], "original=$installedHash"))
+try {
+    RunSetup @('--verify', $sandbox) 1
+    Check ($script:lastOutput.Contains('原文件哈希不匹配')) 'standalone reports mismatched original during verification'
+    RunSetup @('--uninstall', $sandbox) 1
+    Check ((FileHash $assembly) -eq $installedHash -and (Test-Path -LiteralPath $plugin)) 'rejected uninstall leaves installed copy intact'
+} finally { [IO.File]::WriteAllBytes($record, $goodRecord) }
 Add-Type -Path (Join-Path $PSScriptRoot 'Mono.Cecil.dll')
 $patchedAssembly = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($assembly)
 try {
