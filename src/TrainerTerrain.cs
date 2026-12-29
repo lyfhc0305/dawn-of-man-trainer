@@ -67,7 +67,7 @@ namespace DawnTrainer
         private static FieldInfo ExtraDepositField(object state)
         {
             FieldInfo field = state.GetType().GetField(DepositSaveField);
-            if (field == null) throw new InvalidOperationException("请退出游戏并用新版安装器更新，以启用地形资源");
+            if (field == null) throw new InvalidOperationException(Lang.Pick("请退出游戏并用新版安装器更新，以启用地形资源", "Exit and update the trainer to enable deposits"));
             return field;
         }
         private static AddedTerrainWorld DepositWorld(TerrainManager terrain)
@@ -91,18 +91,21 @@ namespace DawnTrainer
             {
                 switch (resource.getId())
                 {
-                    case "flint": return "燧石矿";
-                    case "copper_ore": return "铜矿";
-                    case "tin_ore": return "锡矿";
-                    case "iron_ore": return "铁矿";
+                    case "flint": return Lang.Pick("燧石矿", "Flint");
+                    case "copper_ore": return Lang.Pick("铜矿", "Copper");
+                    case "tin_ore": return Lang.Pick("锡矿", "Tin");
+                    case "iron_ore": return Lang.Pick("铁矿", "Iron");
                 }
             }
-            return (resource == null ? prototype.Name : resource.getName()) + "矿";
+            return (resource == null ? prototype.Name : resource.getName()) + Lang.Pick("矿", " deposit");
         }
 
         // These hooks run before terrain state is applied and before entities/tasks are loaded.
         public static void RestoreTerrainDeposits(TerrainManager terrain)
         {
+#if WORKSHOP
+            if (!workshopEnabled) return;
+#endif
             AddedTerrainWorld existing;
             if (terrainWorlds.TryGetValue(terrain, out existing)) return;
             AddedTerrainWorld world = DepositWorld(terrain);
@@ -116,10 +119,10 @@ namespace DawnTrainer
                 foreach (TerrainDepositRecord record in records)
                 {
                     int index = DepositIndex(terrain, record.Prototype);
-                    if (index < 0) throw new InvalidOperationException("存档所需矿点类型不存在：" + record.Prototype);
+                    if (index < 0) throw new InvalidOperationException(Lang.Pick("存档所需矿点类型不存在：", "Missing deposit type for save: ") + record.Prototype);
                     DepositPrototypeParameters prototype = terrain.getDepositPrototype(index);
                     if (prototype.Models == null || record.Variant >= prototype.Models.Length)
-                        throw new InvalidOperationException("矿点模型变体不存在");
+                        throw new InvalidOperationException(Lang.Pick("矿点模型变体不存在", "Missing deposit model variant"));
                 }
                 models = new DepositModelCheckpoint(DepositHelper(terrain));
                 foreach (TerrainDepositRecord record in records)
@@ -137,7 +140,7 @@ namespace DawnTrainer
             {
                 // This prefix must let initEnd continue to apply the native mining deltas.
                 // Keep the original save field so saving cannot erase unrecovered records.
-                world.RestoreError = "新增矿点恢复失败，已保留原记录：" + ex.GetBaseException().Message;
+                world.RestoreError = Lang.Pick("新增矿点恢复失败，已保留原记录：", "Deposit recovery failed. Original data kept: ") + ex.GetBaseException().Message;
                 world.Records.Clear();
                 try
                 {
@@ -159,6 +162,9 @@ namespace DawnTrainer
         }
         public static void SaveTerrainDeposits(TerrainManager terrain)
         {
+#if WORKSHOP
+            if (!workshopEnabled) return;
+#endif
             AddedTerrainWorld world = DepositWorld(terrain);
             if (world.RestoreError.Length > 0) return;
             foreach (TerrainDepositRecord record in world.Records)
@@ -175,6 +181,9 @@ namespace DawnTrainer
         // Custom indices belong only in our save field; native terrain deltas retain their original range.
         public static List<Minable> NativeTerrainMinables(List<Minable> minables, TerrainManager terrain)
         {
+#if WORKSHOP
+            if (!workshopEnabled) return minables;
+#endif
             AddedTerrainWorld world = DepositWorld(terrain);
             minables.RemoveAll(m => m.getIndex() >= world.FirstIndex);
             return minables;
@@ -198,7 +207,7 @@ namespace DawnTrainer
         {
             DepositPrototypeParameters prototype = terrain.getDepositPrototype(prototypeIndex);
             PropModelHelper helper = DepositHelper(terrain);
-            if (record.Variant >= prototype.Models.Length) throw new InvalidOperationException("矿点模型变体不存在");
+            if (record.Variant >= prototype.Models.Length) throw new InvalidOperationException(Lang.Pick("矿点模型变体不存在", "Missing deposit model variant"));
             string modelKey = prototype.Name + ":" + record.Variant;
             GameObject[] models;
             if (!world.Models.TryGetValue(modelKey, out models))
@@ -214,7 +223,7 @@ namespace DawnTrainer
                 if (terrain.getVisualSetup() != null) helper.setVariationProperties(terrain.getVisualSetup().PropVariationIndex);
             }
             List<Minable> minables = helper.getMinables();
-            if (record.Index != minables.Count) throw new InvalidOperationException("新增矿点索引与地图不一致");
+            if (record.Index != minables.Count) throw new InvalidOperationException(Lang.Pick("新增矿点索引与地图不一致", "Deposit index does not match the map"));
             GameObject model = (GameObject)TerrainBindings.createDepositDecal.Invoke(helper, new object[] { prototype, models[0], new Vector3c(record.X, record.Y, record.Z), new Vector3c(record.NX, record.NY, record.NZ) });
             try
             {
@@ -233,7 +242,7 @@ namespace DawnTrainer
         private void UpdateTerrainModel(bool ready)
         {
             ui.Deposits.Clear(); ui.TerrainPicking = pickingTerrain; ui.TerrainPointSet = terrainPointSet;
-            ui.TerrainPosition = terrainPointSet ? "已选位置：" + terrainPoint.x.ToString("0.0", CultureInfo.InvariantCulture) + "，" + terrainPoint.z.ToString("0.0", CultureInfo.InvariantCulture) : "尚未选择位置";
+            ui.TerrainPosition = terrainPointSet ? Lang.Pick("已选位置：", "Location: ") + terrainPoint.x.ToString("0.0", CultureInfo.InvariantCulture) + Lang.Pick("，", ", ") + terrainPoint.z.ToString("0.0", CultureInfo.InvariantCulture) : Lang.Pick("尚未选择位置", "No location selected");
             ui.TerrainIssue = "";
             if (!ready) return;
             TerrainManager terrain = TransientSingleton<TerrainManager>.CurrentInstance;
@@ -269,44 +278,44 @@ namespace DawnTrainer
             if (!pickingTerrain) return;
             if (!visible || preferences.Collapsed || page != TrainerView.PageSpawn || ui == null || ui.SpawnTab != 3) { pickingTerrain = false; return; }
             if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
-            { pickingTerrain = false; inputBlockedUntilFrame = Time.frameCount + 1; Notify("已取消位置选择"); return; }
+            { pickingTerrain = false; inputBlockedUntilFrame = Time.frameCount + 1; Notify(Lang.Pick("已取消位置选择", "Location picking cancelled")); return; }
             if (!Input.GetMouseButtonDown(0) || MouseOverPanel() || pressOwner == PanelPress) return;
             inputBlockedUntilFrame = Time.frameCount + 1;
             string interaction = TerrainInteractionError();
             if (interaction != null) { Notify(interaction); return; }
             RaycastHit hit; Camera camera = TransientSingleton<GameCamera>.CurrentInstance.getCameraComponent();
             if (!Physics.Raycast(camera.ScreenPointToRay(Input.mousePosition), out hit, 2000f, TerrainConstants.TerrainLayerMask))
-            { Notify("这里没有地面，请重新选择"); return; }
+            { Notify(Lang.Pick("这里没有地面，请重新选择", "No ground here. Try again.")); return; }
             string reason = TerrainPositionError(hit.point, hit.normal);
             if (reason != null) { Notify(reason); return; }
             terrainPoint = hit.point; terrainNormal = hit.normal; terrainPointSet = true; pickingTerrain = false;
             terrainPointIssue = ""; nextTerrainPositionCheck = Time.realtimeSinceStartup + 1;
             terrainPointOwner = TransientSingleton<TerrainManager>.CurrentInstance;
-            Notify("位置已选好，点击“添加矿点”生成");
+            Notify(Lang.Pick("位置已选好，点击“添加矿点”生成", "Location set. Click Add deposit."));
         }
         private string TerrainInteractionError()
         {
-            if (!WorldReady()) return "请先进入地图并等待加载完成";
-            if (Singleton<GuiManager>.Instance.anyModalPanels()) return "请先关闭游戏菜单，再点选地图位置";
-            if (TransientSingleton<TimeManager>.CurrentInstance.isRealPaused()) return "游戏已暂停，请先继续游戏再点选位置";
+            if (!WorldReady()) return Lang.Pick("请先进入地图并等待加载完成", "Wait until a map has loaded");
+            if (Singleton<GuiManager>.Instance.anyModalPanels()) return Lang.Pick("请先关闭游戏菜单，再点选地图位置", "Close the game menu to pick a spot");
+            if (TransientSingleton<TimeManager>.CurrentInstance.isRealPaused()) return Lang.Pick("游戏已暂停，请先继续游戏再点选位置", "Resume the game to pick a spot");
             GameCamera camera = TransientSingleton<GameCamera>.CurrentInstance;
-            if (camera == null || !camera.isInteractive() || camera.isTransitioning()) return "请等待镜头恢复地图操作后再选址";
+            if (camera == null || !camera.isInteractive() || camera.isTransitioning()) return Lang.Pick("请等待镜头恢复地图操作后再选址", "Wait for camera control to return");
             return null;
         }
         private string TerrainPositionError(Vector3 point, Vector3 normal)
         {
             TerrainManager terrain = TransientSingleton<TerrainManager>.CurrentInstance;
-            if (point.y <= terrain.getWaterHeight() + .2f) return "请选择水面以上的陆地";
+            if (point.y <= terrain.getWaterHeight() + .2f) return Lang.Pick("请选择水面以上的陆地", "Choose land above water");
             Vector3 size = terrain.getTerrainSize();
-            if (point.x < 8 || point.z < 8 || point.x > size.x - 8 || point.z > size.z - 8 || normal.y < .3f) return "请选择地图内较平缓的地面";
+            if (point.x < 8 || point.z < 8 || point.x > size.x - 8 || point.z > size.z - 8 || normal.y < .3f) return Lang.Pick("请选择地图内较平缓的地面", "Pick level ground inside the map");
             for (int i = 0; i < terrain.getMinableCount(); i++)
             {
                 Minable minable = terrain.getMinable(i);
                 if (minable == null) continue;
                 Vector3 distance = (Vector3)minable.getPosition() - point; distance.y = 0;
-                if (distance.sqrMagnitude < 64) return "这里离已有矿点太近，请留出约 8 米";
+                if (distance.sqrMagnitude < 64) return Lang.Pick("这里离已有矿点太近，请留出约 8 米", "Leave about 8 m between deposits");
             }
-            if (terrain.treeIntersection(new Bounds(point + Vector3.up * 2, new Vector3(6, 6, 6)))) return "这里有树木，请选择空地";
+            if (terrain.treeIntersection(new Bounds(point + Vector3.up * 2, new Vector3(6, 6, 6)))) return Lang.Pick("这里有树木，请选择空地", "Trees nearby. Choose open ground.");
             foreach (Entity entity in manager.getEntities())
             {
                 PhysicalEntity physical = entity as PhysicalEntity;
@@ -314,7 +323,7 @@ namespace DawnTrainer
                 Vector3 delta = physical.getPosition() - point; delta.y = 0;
                 if (delta.sqrMagnitude < 36 || physical.getGameObject() != null && physical.getGameObject().GetComponentInChildren<Renderer>() != null &&
                     physical.getGameObject().GetComponentInChildren<Renderer>().bounds.Intersects(new Bounds(point + Vector3.up * 2, new Vector3(6, 6, 6))))
-                    return "这里有建筑或物品，请选择空地";
+                    return Lang.Pick("这里有建筑或物品，请选择空地", "Buildings or items nearby. Pick open ground.");
             }
             return null;
         }
@@ -323,14 +332,14 @@ namespace DawnTrainer
             string interaction = TerrainInteractionError();
             if (interaction != null) throw new InvalidOperationException(interaction);
             TerrainManager terrain = TransientSingleton<TerrainManager>.CurrentInstance;
-            if (!terrainPointSet || terrainPointOwner != terrain) throw new InvalidOperationException("请先点选地图位置");
+            if (!terrainPointSet || terrainPointOwner != terrain) throw new InvalidOperationException(Lang.Pick("请先点选地图位置", "Pick a location on the map first"));
             string reason = TerrainPositionError(terrainPoint, terrainNormal);
             if (reason != null) throw new InvalidOperationException(reason);
             AddedTerrainWorld world = DepositWorld(terrain);
             if (world.RestoreError.Length > 0) throw new InvalidOperationException(world.RestoreError);
-            if (world.Records.Count >= TerrainDepositData.Maximum) throw new InvalidOperationException("本地图最多添加 " + TerrainDepositData.Maximum + " 个矿点");
+            if (world.Records.Count >= TerrainDepositData.Maximum) throw new InvalidOperationException(Lang.Pick("本地图最多添加 ", "Map limit: ") + TerrainDepositData.Maximum + Lang.Pick(" 个矿点", " deposits"));
             int index = DepositIndex(terrain, selectedDeposit);
-            if (index < 0) throw new InvalidOperationException("请先选择矿点种类");
+            if (index < 0) throw new InvalidOperationException(Lang.Pick("请先选择矿点种类", "Select a deposit type"));
             ExtraDepositField(TerrainState(terrain)); // Reject a stale install before changing the map.
             TerrainDepositRecord record = new TerrainDepositRecord { Index = terrain.getMinableCount(), Prototype = selectedDeposit, Variant = 0,
                 X = terrainPoint.x, Y = terrainPoint.y, Z = terrainPoint.z, NX = terrainNormal.x, NY = terrainNormal.y, NZ = terrainNormal.z };
@@ -338,7 +347,7 @@ namespace DawnTrainer
             record.Amount = created.getAmount(); world.Records.Add(record);
             terrainPointSet = false;
             TransientSingleton<GameGuiManager>.CurrentInstance.requestRefresh();
-            Notify("已添加" + DepositName(terrain.getDepositPrototype(index)) + "，可开采 " + record.Amount + " 份");
+            Notify(Lang.Pick("已添加", "Added ") + DepositName(terrain.getDepositPrototype(index)) + Lang.Pick("，可开采 ", ", yield: ") + record.Amount + Lang.Pick(" 份", " units"));
         }
     }
 }

@@ -13,12 +13,13 @@ internal static partial class Installer
         get
         {
             if (compatibilityIssues.ContainsKey("terrain"))
-                return "新增矿点记录会保留，但无法重建矿点。请勿加载并覆盖含新增矿点的存档。";
+                return SetupText.Pick("新增矿点记录会保留，但无法重建矿点。请勿加载并覆盖含新增矿点的存档。", "Deposit records retained but deposits cannot be rebuilt. Do not overwrite saves with added deposits.");
             if (compatibilityIssues.ContainsKey("terrain.place"))
-                return "暂时无法选址和添加新矿点，已有新增矿点的保存和重建功能仍保留。详情请查看日志。";
-            return compatibilityIssues.Count == 0 ? null : "部分功能暂不可用。请查看日志中的功能名称及原因。";
+                return SetupText.Pick("暂时无法选址和添加新矿点，已有新增矿点的保存和重建功能仍保留。详情请查看日志。", "Cannot add deposits. Existing deposits can still be saved and restored. See log.");
+            return compatibilityIssues.Count == 0 ? null : SetupText.Pick("部分功能暂不可用。请查看日志中的功能名称及原因。", "Some features unavailable. See log for details.");
         }
     }
+#if !WORKSHOP
     private static bool StructuralOriginal(string path)
     {
         try
@@ -35,6 +36,7 @@ internal static partial class Installer
     }
     private static bool OriginalFile(string path, string hash)
     { return hash != "-" && (IsOriginal(hash) || StructuralOriginal(path)); }
+#endif
 
     private static void OptionalPatch(ModuleDefinition module, ModuleDefinition mod, string key, Action<ModuleDefinition,ModuleDefinition> patch)
     {
@@ -50,8 +52,8 @@ internal static partial class Installer
             }
         }
         catch (Exception error) {
-            if (error.GetBaseException().Message.StartsWith("功能库缺少",StringComparison.Ordinal)) throw;
-            compatibilityIssues[key] = error.GetBaseException().Message.Replace("，未修改任何游戏文件。","");
+            if (error.GetBaseException().Message.StartsWith(SetupText.Pick("功能库缺少", "Missing trainer"),StringComparison.Ordinal)) throw;
+            compatibilityIssues[key] = error.GetBaseException().Message.Replace(SetupText.Pick("，未修改任何游戏文件。", ". Game files unchanged."),"");
             return;
         }
         // Any unexpected failure during the actual edit must abort the whole
@@ -101,19 +103,19 @@ internal static partial class Installer
                 TypeReference owner = member as TypeReference ?? member.DeclaringType;
                 if (owner == null || owner.Scope.Name != game.Assembly.Name.Name) continue;
                 TypeDefinition type = game.GetType(owner.GetElementType().FullName);
-                if (!PublicType(type)) throw new InvalidOperationException("类型已改变或无法访问：" + owner.FullName);
+                if (!PublicType(type)) throw new InvalidOperationException(SetupText.Pick("类型已改变或无法访问：", "Type changed or inaccessible: ") + owner.FullName);
                 if (call != null && !type.Methods.Any(m => m.IsPublic && m.Name == call.Name && m.HasThis == call.HasThis &&
                     m.GenericParameters.Count == call.GetElementMethod().GenericParameters.Count &&
                     BoundType(m.ReturnType,owner,call) == BoundType(call.ReturnType,owner,call) &&
                     m.Parameters.Select(p => BoundType(p.ParameterType,owner,call)).SequenceEqual(call.Parameters.Select(p => BoundType(p.ParameterType,owner,call)))))
-                    throw new InvalidOperationException("接口已改变：" + call.DeclaringType.Name + "." + call.Name);
+                    throw new InvalidOperationException(SetupText.Pick("接口已改变：", "API changed: ") + call.DeclaringType.Name + "." + call.Name);
                 FieldReference field = member as FieldReference;
                 bool staticField = instruction.OpCode == OpCodes.Ldsfld || instruction.OpCode == OpCodes.Ldsflda || instruction.OpCode == OpCodes.Stsfld;
                 bool write = instruction.OpCode == OpCodes.Stfld || instruction.OpCode == OpCodes.Stsfld;
                 if (field != null && !type.Fields.Any(f => f.IsPublic && f.Name == field.Name && !f.IsLiteral &&
                     (instruction.OpCode == OpCodes.Ldtoken || f.IsStatic == staticField) && (!write || !f.IsInitOnly) &&
                     BoundType(f.FieldType,owner,null) == BoundType(field.FieldType,owner,null)))
-                    throw new InvalidOperationException("字段已改变：" + field.DeclaringType.Name + "." + field.Name);
+                    throw new InvalidOperationException(SetupText.Pick("字段已改变：", "Field changed: ") + field.DeclaringType.Name + "." + field.Name);
             }
         }
     }
@@ -146,7 +148,7 @@ internal static partial class Installer
                 CheckedMethod(game,"DawnOfMan.PropModelHelper","getModifiedMinables","System.Collections.Generic.List`1<DawnOfMan.Minable>");
                 TypeDefinition saved=game.GetType("DawnOfMan.Minable").NestedTypes.Single(t=>t.Name=="SaveState");
                 foreach(string[] field in new[]{new[]{"Index","System.Int32"},new[]{"Amount","System.Int32"},new[]{"State","DawnOfMan.MinableState"}})
-                    if(!saved.Fields.Any(f=>f.Name==field[0] && f.IsPublic && !f.IsStatic && f.FieldType.FullName==field[1]))throw new InvalidOperationException("矿点存档接口已改变："+field[0]);
+                    if(!saved.Fields.Any(f=>f.Name==field[0] && f.IsPublic && !f.IsStatic && f.FieldType.FullName==field[1]))throw new InvalidOperationException(SetupText.Pick("矿点存档接口已改变：", "Deposit save API changed: ")+field[0]);
             }
             TerrainHooks(game, library);
         });
@@ -180,8 +182,8 @@ internal static partial class Installer
             ILProcessor il = start.Body.GetILProcessor(); Instruction first = start.Body.Instructions[0];
             il.InsertBefore(first, il.Create(OpCodes.Ldstr, manifest)); il.InsertBefore(first, il.Create(OpCodes.Call, module.ImportReference(configure)));
         }
-        foreach (var issue in compatibilityIssues) Console.WriteLine("该项暂不可用 [" + issue.Key + "]：" + issue.Value);
-        if (CompatibilityWarning != null) Console.WriteLine("兼容性提示：" + CompatibilityWarning);
+        foreach (var issue in compatibilityIssues) Console.WriteLine(SetupText.Pick("该项暂不可用 [", "Unavailable [") + issue.Key + SetupText.Pick("]：", "]: ") + issue.Value);
+        if (CompatibilityWarning != null) Console.WriteLine(SetupText.Pick("兼容性提示：", "Compatibility warning: ") + CompatibilityWarning);
     }
     private static string CompatibilityKey(string action)
     { return action.StartsWith("rescue.") ? "rescue" : action.StartsWith("repair.") ? "repair" : action.StartsWith("invite.") ? "visitors" : action; }

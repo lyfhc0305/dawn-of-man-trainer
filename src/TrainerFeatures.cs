@@ -18,11 +18,39 @@ namespace DawnTrainer
         private int capturingKey = -1, batchTotal, batchDone;
         private string batchLabel = "";
 
+        private string gameLanguage;
+        private float nextLanguageRead;
+
+        // Keep the optional game API in its own method so an older game can fall back safely.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static string ReadGameLanguage() { return Singleton<Settings>.Instance.getLanguage(); }
+
+        private void RefreshLanguage(bool force)
+        {
+            if (!force && Time.realtimeSinceStartup < nextLanguageRead) return;
+            nextLanguageRead = Time.realtimeSinceStartup + 1f;
+            string current = gameLanguage;
+            try { current = ReadGameLanguage(); }
+            catch (Exception) { /* Settings is not ready during startup. Retry next tick interval. */ }
+            bool chinese = Lang.Resolve(preferences.Language, current, CultureInfo.CurrentUICulture.Name);
+            if (chinese == Lang.Chinese && current == gameLanguage) return;
+            Lang.Chinese = chinese;
+            gameLanguage = current;
+            uiCatalogManager = null;
+            statusUntil = toastUntil = lastSpawnUntil = 0;
+#if WORKSHOP
+            if (ui != null) ui.Version = WorkshopVersion();
+#endif
+        }
+
+        private string CatalogName(EntityType type) { return Lang.Catalog(type.getId(), type.getName(), gameLanguage); }
+
         private void LoadPreferences()
         {
             preferencePath = Path.Combine(Path.GetDirectoryName(Application.dataPath), @"DawnTrainer\preferences.ini");
             if (isolatedTestSession) preferencePath = Path.Combine(IntegrationChecks.ArtifactDirectory(), "test-preferences.ini");
             string problem; preferences = TrainerPreferences.LoadSafely(preferencePath, out preferencesWritable, out problem);
+            RefreshLanguage(true);
             if (problem != null) Debug.LogWarning("[DawnTrainer] Preferences: " + problem);
             for (int i = 0; i < 3; i++) { KeyCode key; if (!Enum.TryParse<KeyCode>(preferences.Keys[i], out key) || !Enum.IsDefined(typeof(KeyCode), key)) preferences.Keys[i] = new string[] { "Insert", "Delete", "F10" }[i]; }
             if (preferences.Keys[0] == preferences.Keys[1] || preferences.Keys[0] == preferences.Keys[2] || preferences.Keys[1] == preferences.Keys[2]) preferences.Keys = new string[] { "Insert", "Delete", "F10" };
@@ -65,10 +93,10 @@ namespace DawnTrainer
             {
                 if (code == KeyCode.None || (int)code >= (int)KeyCode.Mouse0 || !Input.GetKeyDown(code)) continue;
                 string error = FeaturePolicy.ShortcutError(code.ToString(), capturingKey, preferences.Keys, ReservedKeys());
-                if (error != null) { Notify(error + "，Esc 取消"); return true; }
+                if (error != null) { Notify(error + Lang.Pick("，Esc 取消", ", Esc to cancel")); return true; }
                 preferences.Keys[capturingKey] = code.ToString(); capturingKey = -1;
                 inputBlockedUntilFrame = Time.frameCount + 1; GUI.FocusControl(null); SavePreferences(true);
-                Notify("快捷键已保存"); return true;
+                Notify(Lang.Pick("快捷键已保存", "Hotkey saved")); return true;
             }
             return true;
         }
@@ -99,7 +127,7 @@ namespace DawnTrainer
         {
             if (Single.IsNaN(speed) || Single.IsInfinity(speed) || speed < 0 || speed > 15) return;
             TimeManager time = TransientSingleton<TimeManager>.CurrentInstance;
-            if (time.isRealPaused()) throw new InvalidOperationException("请先关闭游戏暂停菜单");
+            if (time.isRealPaused()) throw new InvalidOperationException(Lang.Pick("请先关闭游戏暂停菜单", "Close the pause menu first"));
             if (speed > 0) lastRunningSpeed = speed;
             float actual = overlayPause.RequestSpeed(speed, visible && preferences.AutoPause);
             time.setTimeScale(actual);
@@ -133,7 +161,7 @@ namespace DawnTrainer
         private bool CanRestoreResource(PhysicalEntity e) { Resource r = e as Resource; return r != null && Valid(r) && r.hasAnyFlag(EntityFlags.Tool | EntityFlags.Clothing); }
         private bool CanTame(PhysicalEntity e, out string reason)
         {
-            reason = "仅幼年、科技已解锁且没有任务的可驯化动物"; Animal animal = e as Animal;
+            reason = Lang.Pick("仅幼年、科技已解锁且没有任务的可驯化动物", "Idle young with tech unlocked"); Animal animal = e as Animal;
             if (animal == null || !Valid(animal) || !animal.isAlive() || animal.getTeam() != Team.Nature || animal.getAnimalType().getDomesticatedVariant() == null) return false;
             foreach (ContextAction action in animal.getContextActions())
                 if (action.getContextActionType() == ContextActionType.Capture) return action.doable(animal, ref reason);
@@ -149,7 +177,7 @@ namespace DawnTrainer
                 done++;
             }
             TransientSingleton<GameGuiManager>.CurrentInstance.requestRefresh();
-            Notify(done == 0 ? "请先选中存活的玩家单位" : "已恢复 " + done + " 个单位的" + (all ? "生存状态" : "健康"));
+            Notify(done == 0 ? Lang.Pick("请先选中存活的玩家单位", "Select living units you own") : Lang.Pick("已恢复 ", "Restored ") + done + Lang.Pick(" 个单位的", " units: ") + (all ? Lang.Pick("生存状态", "vitals") : Lang.Pick("健康", "Health")));
         }
         private void RepairSelected(bool resourcesOnly)
         {
@@ -160,7 +188,7 @@ namespace DawnTrainer
                 { Structure s = (Structure)e; s.increaseCondition(1 - s.getCondition().getValue()); s.resetRepairMaterials(); gui.requestRefresh(s); done++; }
                 if (resourcesOnly && CanRestoreResource(e)) { ((Resource)e).getCondition().setValue(1); gui.requestRefresh(e); done++; }
             }
-            Notify(resourcesOnly ? "已恢复 " + done + " 件物品耐久" : "已修缮 " + done + " 个建筑");
+            Notify(resourcesOnly ? Lang.Pick("已恢复 ", "Restored ") + done + Lang.Pick(" 件物品耐久", " items to full durability") : Lang.Pick("已修缮 ", "Repaired ") + done + Lang.Pick(" 个建筑", " buildings"));
         }
         private void TameSelected()
         {
@@ -172,7 +200,7 @@ namespace DawnTrainer
                 result.onSpawn(); TransientSingleton<KnowledgeManager>.CurrentInstance.onNewResidentAnimal(result); done++;
             }
             TransientSingleton<GameGuiManager>.CurrentInstance.requestRefresh();
-            Notify(done > 0 ? "已驯化 " + done + " 只动物" : "无法驯化：" + reason);
+            Notify(done > 0 ? Lang.Pick("已驯化 ", "Tamed ") + done + Lang.Pick(" 只动物", " animals") : Lang.Pick("无法驯化：", "Cannot tame: ") + reason);
         }
         private int CountVisitors<T>() where T : Being
         {
@@ -182,14 +210,14 @@ namespace DawnTrainer
         }
         private void Invite(bool migrant)
         {
-            if (migrant && CountVisitors<Migrant>() > 0) throw new InvalidOperationException("已有移民在途中");
-            if (!migrant && CountVisitors<Trader>() > 0) throw new InvalidOperationException("地图上已有商人");
-            if (migrant && !manager.hasResidentCapacity()) throw new InvalidOperationException("住房已满，请先增加住房");
+            if (migrant && CountVisitors<Migrant>() > 0) throw new InvalidOperationException(Lang.Pick("已有移民在途中", "Migrants already on the way"));
+            if (!migrant && CountVisitors<Trader>() > 0) throw new InvalidOperationException(Lang.Pick("地图上已有商人", "A trader is already here"));
+            if (migrant && !manager.hasResidentCapacity()) throw new InvalidOperationException(Lang.Pick("住房已满，请先增加住房", "Housing full. Build more homes first."));
             int before = migrant ? CountVisitors<Migrant>() : CountVisitors<Trader>();
             SettlementManager settlement = TransientSingleton<SettlementManager>.CurrentInstance;
             if (migrant) settlement.spawnMigrantGroup(); else settlement.spawnTrader();
             int created = (migrant ? CountVisitors<Migrant>() : CountVisitors<Trader>()) - before;
-            Notify(created > 0 ? (migrant ? "已邀请 " + created + " 名移民" : "商队已出发") : "本场景没有生成访客");
+            Notify(created > 0 ? (migrant ? Lang.Pick("已邀请 ", "Invited ") + created + Lang.Pick(" 名移民", " migrants") : Lang.Pick("商队已出发", "Trader on the way")) : Lang.Pick("本场景没有生成访客", "No visitors spawned in this scenario"));
         }
         private List<SupplyLine> MissingMaterials(List<PhysicalEntity> selected, out List<SpawnJob> plan)
         {
@@ -214,20 +242,20 @@ namespace DawnTrainer
         private void CommitPlan(List<SpawnJob> plan, string label)
         {
             TrainerCompatibility.Require("spawn.resource");
-            if (jobs.Count > 0) throw new InvalidOperationException("请等当前添加完成");
+            if (jobs.Count > 0) throw new InvalidOperationException(Lang.Pick("请等当前添加完成", "Wait for spawning to finish"));
             List<SupplyLine> lines = new List<SupplyLine>(); HashSet<string> available = new HashSet<string>();
             foreach (EntityType r in resources) available.Add(r.getId());
             foreach (SpawnJob job in plan) lines.Add(new SupplyLine { Id = job.Type.getId(), Quantity = job.Total.ToString() });
             int total = FeaturePolicy.ValidateSupply(lines, available, FeaturePolicy.MaximumTotal);
             foreach (SpawnJob job in plan) jobs.Enqueue(job);
             batchTotal = total; batchDone = 0; batchLabel = label; lastSpawnUntil = 0;
-            Notify("正在添加 " + label + " · " + total + " 件");
+            Notify(Lang.Pick("正在添加 ", "Adding ") + label + " · " + total + Lang.Pick(" 件", " items"));
         }
         private void SupplyBuildings()
         {
             List<SpawnJob> plan; MissingMaterials(SelectionSnapshot(), out plan);
-            if (plan.Count == 0) { Notify("所选建筑没有缺料"); return; }
-            CommitPlan(plan, "建筑缺料补给");
+            if (plan.Count == 0) { Notify(Lang.Pick("所选建筑没有缺料", "Selected buildings need no supplies")); return; }
+            CommitPlan(plan, Lang.Pick("建筑缺料补给", "Building supplies"));
         }
         private void QueuePack(List<SupplyLine> lines, string name)
         {
@@ -237,14 +265,14 @@ namespace DawnTrainer
             CommitPlan(plan, name);
         }
         private void CancelSpawns()
-        { jobs.Clear(); lastSpawnUntil = 0; Notify("已停止，已生成的 " + batchDone + " 件保留"); }
+        { jobs.Clear(); lastSpawnUntil = 0; Notify(Lang.Pick("已停止，已生成的 ", "Stopped. Kept ") + batchDone + Lang.Pick(" 件保留", " items already spawned")); }
 
         private void UpdateFeatureModel()
         {
             UpdateMultiplierModel();
             ui.Preferences = preferences; ui.CapturingKey = capturingKey; ui.AutoPauseActive = overlayPause.Owns;
             ui.RescueTargets = ui.RepairTargets = ui.ResourceRepairTargets = ui.TameTargets = ui.HousingFree = ui.MigrantCount = ui.TraderCount = 0;
-            ui.Materials.Clear(); ui.TameReason = "仅幼年、科技已解锁且没有任务的可驯化动物";
+            ui.Materials.Clear(); ui.TameReason = Lang.Pick("仅幼年、科技已解锁且没有任务的可驯化动物", "Idle young with tech unlocked");
             for (int i = 0; i < 7; i++) ui.TargetStats[i] = -1;
             if (!WorldReady()) return;
             if (overlayPause.Owns) ui.Speed = overlayPause.Desired;
@@ -294,13 +322,28 @@ namespace DawnTrainer
             if (action == "pack.notice") { Notify(value); return true; }
             if (action == "focus.clear") { GUI.FocusControl(null); return true; }
             if (action == "key.capture") { capturingKey = Int32.Parse(value); GUI.FocusControl(null); return true; }
-            if (action == "prefs.default") { preferences.Keys = new string[] { "Insert", "Delete", "F10" }; preferences.AutoPause = false; preferences.UiScale = 100; preferences.Dock = TrainerView.DockRight; preferences.Collapsed = false; capturingKey = -1; SavePreferences(true); return true; }
+            if (action == "prefs.language")
+            {
+                RefreshLanguage(true);
+                GUI.FocusControl(null);
+                SavePreferences(true);
+                return true;
+            }
+            if (action == "prefs.default")
+            {
+                preferences.Language = "auto";
+                RefreshLanguage(true);
+                preferences.Keys = new string[] { "Insert", "Delete", "F10" };
+                preferences.AutoPause = false; preferences.UiScale = 100;
+                preferences.Dock = TrainerView.DockRight; preferences.Collapsed = false;
+                capturingKey = -1; SavePreferences(true); return true;
+            }
             if (!Ready()) return false;
             if (action.StartsWith("multiplier.", StringComparison.Ordinal))
             {
                 string kind = action.Substring("multiplier.".Length);
                 int multiplier;
-                if (!Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out multiplier)) throw new InvalidOperationException("倍率需为正整数");
+                if (!Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out multiplier)) throw new InvalidOperationException(Lang.Pick("倍率需为正整数", "Enter a positive integer"));
                 Enqueue(delegate { SetMultiplier(kind, multiplier); });
             }
             else if (action == "rescue.health") Enqueue(delegate { RescueSelected(false); });
@@ -315,7 +358,7 @@ namespace DawnTrainer
             else if (action == "pack.execute")
             {
                 if (ui.ActivePack < 0 || ui.ActivePack >= preferences.Packs.Count) return true;
-                SupplyPack source = preferences.Packs[ui.ActivePack]; List<SupplyLine> snapshot = source.Lines.ConvertAll(l => l.Clone()); string title = source.Name;
+                SupplyPack source = preferences.Packs[ui.ActivePack]; List<SupplyLine> snapshot = source.Lines.ConvertAll(l => l.Clone()); string title = source.DisplayName;
                 Enqueue(delegate { QueuePack(snapshot, title); });
             }
             else return false;

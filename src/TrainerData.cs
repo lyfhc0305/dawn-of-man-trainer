@@ -46,12 +46,12 @@ namespace DawnTrainer
             return null;
         }
         public static void Require(string action)
-        { string reason = Issue(action); if (reason != null) throw new InvalidOperationException("本项暂不可用：" + reason); }
+        { string reason = Issue(action); if (reason != null) throw new InvalidOperationException(Lang.Pick("本项暂不可用：", "Unavailable: ") + reason); }
         public static bool RecordFailure(string action, Exception error)
         {
             Exception cause = error.GetBaseException();
             if (!(cause is MemberAccessException) && !(cause is TypeLoadException) && !(cause is InvalidProgramException) && !(cause is BadImageFormatException)) return false;
-            issues[Feature(action)] = "游戏接口已改变：" + cause.Message; return true;
+            issues[Feature(action)] = Lang.Pick("游戏接口已改变：", "Game API changed: ") + cause.Message; return true;
         }
     }
 
@@ -63,7 +63,17 @@ namespace DawnTrainer
     }
     internal sealed class SupplyPack
     {
-        internal string Name = "新物资包";
+        internal string Name = Lang.Pick("新物资包", "New pack");
+        // Keep persisted names in their original language until the user edits the field.
+        internal string DisplayName
+        {
+            get
+            {
+                if (Name == "建村材料") return Lang.Pick(Name, "Village supplies");
+                if (Name == "过冬补给") return Lang.Pick(Name, "Winter supplies");
+                return Name;
+            }
+        }
         internal readonly List<SupplyLine> Lines = new List<SupplyLine>();
     }
     internal sealed class TrainerPreferences
@@ -71,6 +81,7 @@ namespace DawnTrainer
         internal string[] Keys = { "Insert", "Delete", "F10" };
         internal bool AutoPause, Collapsed;
         internal int UiScale = 100, Dock;
+        internal string Language = "auto";
         internal string Quantity = "10", AnimalQuantity = "1", Resource = "", Animal = "";
         internal float WindowX, WindowY;
         internal readonly HashSet<string> Favorites = new HashSet<string>(StringComparer.Ordinal);
@@ -96,6 +107,7 @@ namespace DawnTrainer
             StringBuilder b = new StringBuilder("Version=1\n");
             for (int i = 0; i < 3; i++) b.Append("Key" + i + "=" + Keys[i] + "\n");
             b.Append("AutoPause=" + AutoPause + "\nUiScale=" + UiScale + "\nQuantity=" + Quantity + "\nAnimalQuantity=" + AnimalQuantity + "\n");
+            b.Append("Language=" + Language + "\n");
             b.Append("Dock=" + Dock + "\nCollapsed=" + Collapsed + "\n");
             b.Append("Resource=" + Encode(Resource) + "\nAnimal=" + Encode(Animal) + "\n");
             b.Append("WindowX=" + WindowX.ToString("R", CultureInfo.InvariantCulture) + "\nWindowY=" + WindowY.ToString("R", CultureInfo.InvariantCulture) + "\n");
@@ -110,7 +122,7 @@ namespace DawnTrainer
         }
         internal static TrainerPreferences Deserialize(string text)
         {
-            if (text.Length > 262144) throw new InvalidDataException("偏好文件过大");
+            if (text.Length > 262144) throw new InvalidDataException(Lang.Pick("偏好文件过大", "Preferences file too large"));
             TrainerPreferences p = new TrainerPreferences(); SupplyPack current = null;
             foreach (string raw in text.Split('\n'))
             {
@@ -119,10 +131,11 @@ namespace DawnTrainer
                 try
                 {
                     int count; float number; bool flag;
-                    if (key == "Version" && value != "1") throw new InvalidDataException("偏好版本不兼容");
+                    if (key == "Version" && value != "1") throw new InvalidDataException(Lang.Pick("偏好版本不兼容", "Unsupported preference version"));
                     if (key == "Key0" || key == "Key1" || key == "Key2") { if (value.Length < 32) p.Keys[key[3] - '0'] = value; }
                     else if (key == "AutoPause" && Boolean.TryParse(value, out flag)) p.AutoPause = flag;
                     else if (key == "UiScale" && Int32.TryParse(value, out count) && Array.IndexOf(FeaturePolicy.UiScales, count) >= 0) p.UiScale = count;
+                    else if (key == "Language") p.Language = value == "zh" || value == "en" ? value : "auto";
                     else if (key == "Dock" && Int32.TryParse(value, out count) && count >= 0 && count <= 2) p.Dock = count;
                     else if (key == "Collapsed" && Boolean.TryParse(value, out flag)) p.Collapsed = flag;
                     else if (key == "Quantity" && Int32.TryParse(value, out count) && count >= 1 && count <= 1000) p.Quantity = value;
@@ -158,8 +171,8 @@ namespace DawnTrainer
             catch (Exception ex)
             {
                 string backup = path + ".unreadable-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-                try { File.Copy(path, backup, false); problem = ex.Message + "；原文件已备份为 " + backup; }
-                catch (Exception copy) { writable = false; problem = ex.Message + "；无法备份，本次不保存偏好：" + copy.Message; }
+                try { File.Copy(path, backup, false); problem = ex.Message + Lang.Pick("；原文件已备份为 ", ". Backup saved to ") + backup; }
+                catch (Exception copy) { writable = false; problem = ex.Message + Lang.Pick("；无法备份，本次不保存偏好：", ". Backup failed. Preferences will not be saved: ") + copy.Message; }
                 return Defaults();
             }
         }
@@ -218,22 +231,22 @@ namespace DawnTrainer
         // Packs are limited to MaximumJobs lines; building plans hold one job per building and material, bounded by MaximumTotal.
         internal static int ValidateSupply(IList<SupplyLine> lines, ISet<string> available, int maximumLines = MaximumJobs)
         {
-            if (lines.Count == 0 || lines.Count > maximumLines) throw new InvalidOperationException("清单需要 1–" + maximumLines + " 项");
+            if (lines.Count == 0 || lines.Count > maximumLines) throw new InvalidOperationException(Lang.Pick("清单需要 1–", "Use 1–") + maximumLines + Lang.Pick(" 项", " entries"));
             long total = 0;
             foreach (SupplyLine line in lines)
             {
-                if (!available.Contains(line.Id)) throw new InvalidOperationException("资源不存在：" + line.Id);
-                if (line.Count < 1 || line.Count > 1000) throw new InvalidOperationException("每项数量需要为 1–1000");
+                if (!available.Contains(line.Id)) throw new InvalidOperationException(Lang.Pick("资源不存在：", "Missing resource: ") + line.Id);
+                if (line.Count < 1 || line.Count > 1000) throw new InvalidOperationException(Lang.Pick("每项数量需要为 1–1000", "Use 1–1000 per item"));
                 total += line.Count;
             }
-            if (total > MaximumTotal) throw new InvalidOperationException("超过 5000 件，请拆分物资包");
+            if (total > MaximumTotal) throw new InvalidOperationException(Lang.Pick("超过 5000 件，请拆分物资包", "Over 5000 items. Split this pack."));
             return (int)total;
         }
         internal static string ShortcutError(string key, int slot, string[] keys, ISet<string> reserved)
         {
-            if (key == "None" || key.StartsWith("Mouse") || key.StartsWith("Joystick") || key.Contains("Shift") || key.Contains("Control") || key.Contains("Alt") || key.Contains("Command") || key.Contains("Windows")) return "请换一个普通按键";
-            if (reserved.Contains(key)) return "该键已被游戏或系统占用";
-            for (int i = 0; i < keys.Length; i++) if (i != slot && keys[i] == key) return "与其他快捷键重复";
+            if (key == "None" || key.StartsWith("Mouse") || key.StartsWith("Joystick") || key.Contains("Shift") || key.Contains("Control") || key.Contains("Alt") || key.Contains("Command") || key.Contains("Windows")) return Lang.Pick("请换一个普通按键", "Choose a regular key");
+            if (reserved.Contains(key)) return Lang.Pick("该键已被游戏或系统占用", "Game or system key in use");
+            for (int i = 0; i < keys.Length; i++) if (i != slot && keys[i] == key) return Lang.Pick("与其他快捷键重复", "Hotkey already assigned");
             return null;
         }
     }

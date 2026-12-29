@@ -129,7 +129,13 @@ namespace DawnTrainer
         { return owner == null ? 0 : CarryPlanSlots(owner.countEmptySlots(type), owner, type); }
         public static bool ResourceCarrySpace(PhysicalEntity owner, SlotType type)
         { return owner != null && CarryAnySpace(owner.anyEmptySlots(type), owner, type); }
-        public static int NonnegativeSpace(int original) { return Math.Max(0, original); }
+        public static int NonnegativeSpace(int original)
+        {
+#if WORKSHOP
+            if (!workshopEnabled) return original;
+#endif
+            return Math.Max(0, original);
+        }
 
         public static float ScaleBuildWork(float work, PhysicalEntity builder, Buildable target)
         {
@@ -199,19 +205,19 @@ namespace DawnTrainer
         private void SetMultiplier(string kind, int value)
         {
             int maximum = kind == "storage" || kind == "carry" || kind == "transport" ? 10 : 20;
-            if (value < 1 || value > maximum) throw new ArgumentOutOfRangeException("value", "倍率超出允许范围");
+            if (value < 1 || value > maximum) throw new ArgumentOutOfRangeException("value", Lang.Pick("倍率超出允许范围", "Multiplier out of range"));
             string label;
             switch (kind)
             {
-                case "storage": storageMultiplier = value; label = "仓储容量"; break;
-                case "build": buildMultiplier = value; label = "建造速度"; break;
-                case "craft": craftMultiplier = value; label = "制作速度"; break;
-                case "dry": dryMultiplier = value; label = "晾晒速度"; break;
-                case "gather": gatherMultiplier = value; label = "采集速度"; break;
-                case "farm": farmMultiplier = value; label = "农牧速度"; break;
-                case "carry": carryMultiplier = value; label = "人力搬运"; break;
-                case "transport": transportMultiplier = value; label = "运输工具容量"; break;
-                default: throw new ArgumentException("未知倍率项目", "kind");
+                case "storage": storageMultiplier = value; label = Lang.Pick("仓储容量", "Storage"); break;
+                case "build": buildMultiplier = value; label = Lang.Pick("建造速度", "Building"); break;
+                case "craft": craftMultiplier = value; label = Lang.Pick("制作速度", "Crafting"); break;
+                case "dry": dryMultiplier = value; label = Lang.Pick("晾晒速度", "Drying"); break;
+                case "gather": gatherMultiplier = value; label = Lang.Pick("采集速度", "Gathering"); break;
+                case "farm": farmMultiplier = value; label = Lang.Pick("农牧速度", "Farming"); break;
+                case "carry": carryMultiplier = value; label = Lang.Pick("人力搬运", "Carrying"); break;
+                case "transport": transportMultiplier = value; label = Lang.Pick("运输工具容量", "Transport"); break;
+                default: throw new ArgumentException(Lang.Pick("未知倍率项目", "Unknown multiplier"), "kind");
             }
             // Reapply from the original capacities on demand, including immediately restoring disabled limits.
             List<Slot> slots = new List<Slot>(multiplierSlots.Keys);
@@ -220,7 +226,7 @@ namespace DawnTrainer
             UpdateMultiplierModel();
             if (WorldReady()) TransientSingleton<GameGuiManager>.CurrentInstance.requestRefresh();
             // The scope notes live on the efficiency page; the notice only confirms the new value.
-            Notify(label + "已设为 " + value + "×");
+            Notify(label + Lang.Pick("已设为 ", " set to ") + value + "×");
         }
 
         private void UpdateMultiplierModel()

@@ -13,14 +13,12 @@ namespace DawnTrainer
     // All game work runs on Unity's main thread. No remote endpoints or injection service.
     public sealed partial class Trainer : MonoBehaviour
     {
-        public const string Version = "2.2.1";
+        public const string Version = "2.3.0";
         private static Trainer instance;
         internal static readonly bool[] Locks = new bool[7];
         private static readonly HashSet<Stat> lockedStats = new HashSet<Stat>();
         private static readonly FieldInfo gameReady = typeof(GameManager).GetField("mReady", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo gameState = typeof(GameManager).GetField("mGameState", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly string[] statNames = { "无限健康", "无限饱食", "无限口渴", "无限温度", "无限体力", "无限疲劳", "无限精神" };
-        private static readonly string[] statEnglish = { "Health", "Nutrition", "Hydration", "Temperature", "Stamina", "Rest", "Morale" };
         private readonly Queue<Action> actions = new Queue<Action>();
         private EntityManager manager;
         private readonly List<EntityType> resources = new List<EntityType>();
@@ -33,7 +31,7 @@ namespace DawnTrainer
         private Vector2 resourceScroll, animalScroll;
         private Rect window = new Rect(0, 0, TrainerView.Width, TrainerView.Height);
         private float scale = 1, statusUntil, toastUntil;
-        private string status = "F11 展开 / 收起，Shift+F11 显示 / 隐藏";
+        private string status = Lang.Pick("F11 展开 / 收起，Shift+F11 显示 / 隐藏", "F11: expand / collapse · Shift+F11: show / hide");
         private string lastSpawnName = "";
         private int lastSpawnCount;
         private float lastSpawnUntil;
@@ -62,6 +60,9 @@ namespace DawnTrainer
 
         public static void Bootstrap()
         {
+#if WORKSHOP
+            if (!workshopEnabled) return;
+#endif
             if (instance != null) return;
             try
             {
@@ -135,6 +136,7 @@ namespace DawnTrainer
 
         private void Tick()
         {
+            RefreshLanguage(false);
             SavePreferences(false);
             bool captured = CaptureShortcut();
             if (!captured && Input.GetKeyDown(KeyCode.F11))
@@ -277,7 +279,7 @@ namespace DawnTrainer
             lastSpawnUntil = 0;
             uiStatusError = true;
             string message = ex.GetType().Name + ": " + ex.Message;
-            status = ex is InvalidOperationException ? ex.Message : "操作未完成：" + ex.Message; statusUntil = Time.realtimeSinceStartup + 10;
+            status = ex is InvalidOperationException ? ex.Message : Lang.Pick("操作未完成：", "Action failed: ") + ex.Message; statusUntil = Time.realtimeSinceStartup + 10;
             if (!visible) toastUntil = Time.realtimeSinceStartup + 4;
             if (message != lastError || Time.realtimeSinceStartup - lastErrorTime > 10)
             { Debug.LogError("[DawnTrainer] " + ex); lastError = message; lastErrorTime = Time.realtimeSinceStartup; }
@@ -295,7 +297,7 @@ namespace DawnTrainer
                     delegate { return target.increaseBuildProgress(1f - target.getBuildProgress()); },
                     delegate { knowledge.onBuildableBuilt(target); })) completed++;
             }
-            Notify(completed > 0 ? "已完成 " + completed + " 个建造" : "请先选中未完工的建筑");
+            Notify(completed > 0 ? Lang.Pick("已完成 ", "Completed ") + completed + Lang.Pick(" 个建造", " builds") : Lang.Pick("请先选中未完工的建筑", "Select unfinished buildings first"));
             return completed;
         }
 
@@ -304,7 +306,7 @@ namespace DawnTrainer
             List<Being> targets = new List<Being>();
             foreach (PhysicalEntity entity in SelectionSnapshot()) if (CanKill(entity)) targets.Add((Being)entity);
             foreach (Being target in targets) { target.getHealth().setValue(0f); target.triggerDeath(DeathType.Killed); }
-            Notify(targets.Count > 0 ? "已杀死 " + targets.Count + " 个单位" : "请先选中人物或动物");
+            Notify(targets.Count > 0 ? Lang.Pick("已杀死 ", "Killed ") + targets.Count + Lang.Pick(" 个单位", " units") : Lang.Pick("请先选中人物或动物", "Select a person or animal first"));
             return targets.Count;
         }
 
@@ -317,7 +319,7 @@ namespace DawnTrainer
                 Human human = entity as Human;
                 if (human != null && human.getTeam() == Team.Player && CanKill(human)) { count++; if (first == null) first = human.getName(); }
             }
-            return count == 0 ? null : count == 1 ? first : first + " 等 " + count + " 人";
+            return count == 0 ? null : count == 1 ? first : first + Lang.Pick(" 等 ", " · ") + count + Lang.Pick(" 人", " villagers");
         }
 
         private string SelectionSignature()
@@ -343,14 +345,14 @@ namespace DawnTrainer
             string villagers = SelectedVillagers(), signature = SelectionSignature();
             if (villagers == null) { hotkeyKillConfirmation.Clear(); return true; }
             if (hotkeyKillConfirmation.Confirm(signature, Time.realtimeSinceStartup)) return true;
-            Notify("含村民 " + villagers + "，4 秒内再按 " + preferences.Keys[1] + " 确认");
+            Notify(Lang.Pick("含村民 ", "Villagers: ") + villagers + Lang.Pick("，4 秒内再按 ", ". Within 4s press ") + preferences.Keys[1] + Lang.Pick(" 确认", " again"));
             return false;
         }
 
         internal void AddKnowledge(int amount)
         {
-            TransientSingleton<KnowledgeManager>.CurrentInstance.addKnowledge("修改器：添加知识点", amount, null, Vector3.zero);
-            Notify("已添加 " + amount + " 知识点");
+            TransientSingleton<KnowledgeManager>.CurrentInstance.addKnowledge(Lang.Pick("修改器：添加知识点", "Trainer: add knowledge"), amount, null, Vector3.zero);
+            Notify(Lang.Pick("已添加 ", "Added ") + amount + Lang.Pick(" 知识点", " knowledge"));
         }
 
         private Vector3 SpawnPosition()
@@ -362,14 +364,14 @@ namespace DawnTrainer
             RaycastHit hit;
             if (Physics.Raycast(camera.ScreenPointToRay(new Vector3(Screen.width / 2f, Screen.height / 2f, 0)), out hit, 2000f, TerrainConstants.TerrainLayerMask))
                 return hit.point;
-            throw new InvalidOperationException("画面中心没有地面，请调整镜头");
+            throw new InvalidOperationException(Lang.Pick("画面中心没有地面，请调整镜头", "No ground at screen center. Move the camera."));
         }
 
         private int ReadQuantity(string text, int maximum)
         {
             int amount;
             if (!Int32.TryParse(text, out amount) || amount < 1 || amount > maximum)
-                throw new InvalidOperationException("数量请输入 1–" + maximum + " 的整数");
+                throw new InvalidOperationException(Lang.Pick("数量请输入 1–", "Enter a whole number from 1 to ") + maximum + Lang.Pick(" 的整数", ""));
             return amount;
         }
 
@@ -388,11 +390,11 @@ namespace DawnTrainer
         internal void QueueSpawn(EntityType type, int amount, Vector3 position, Age spawnAge, Gender spawnGender)
         {
             TrainerCompatibility.Require(SpawnFeature(type));
-            if (jobs.Count > 0) throw new InvalidOperationException("请等当前添加完成");
+            if (jobs.Count > 0) throw new InvalidOperationException(Lang.Pick("请等当前添加完成", "Wait for spawning to finish"));
             lastSpawnUntil = 0;
-            batchTotal = amount; batchDone = 0; batchLabel = type.getName();
+            batchTotal = amount; batchDone = 0; batchLabel = CatalogName(type);
             jobs.Enqueue(new SpawnJob { Manager = manager, Type = type, Position = position, Remaining = amount, Total = amount, Age = spawnAge, Gender = spawnGender });
-            Notify("正在添加 " + type.getName() + " × " + amount);
+            Notify(Lang.Pick("正在添加 ", "Adding ") + CatalogName(type) + " × " + amount);
         }
 
         private static string SpawnFeature(EntityType type)
@@ -449,7 +451,7 @@ namespace DawnTrainer
             if (jobs.Count == 0)
             {
                 lastSpawnName = batchLabel; lastSpawnCount = batchTotal; lastSpawnUntil = Time.realtimeSinceStartup + 6;
-                Notify("已添加 " + batchLabel + " × " + batchTotal);
+                Notify(Lang.Pick("已添加 ", "Added ") + batchLabel + " × " + batchTotal);
             }
         }
 
@@ -463,11 +465,11 @@ namespace DawnTrainer
             if (TrainerCompatibility.Issue("speed") != null)
             {
                 overlayPause.Clear(); autoPauseRequested = false;
-                Notify("其他修改已关闭，游戏速度接口不可用，无法恢复 1×");
+                Notify(Lang.Pick("其他修改已关闭，游戏速度接口不可用，无法恢复 1×", "Changes off. Speed unavailable, cannot restore 1×"));
                 return;
             }
-            Notify(overlayPause.ResetPending ? "已全部关闭，关闭菜单后恢复 1×"
-                : overlayPause.Owns ? "已全部关闭，关闭面板后恢复 1×" : "已全部关闭，速度恢复 1×");
+            Notify(overlayPause.ResetPending ? Lang.Pick("已全部关闭，关闭菜单后恢复 1×", "Changes off. Close the menu to restore 1×")
+                : overlayPause.Owns ? Lang.Pick("已全部关闭，关闭面板后恢复 1×", "Changes off. Close the panel to restore 1×") : Lang.Pick("已全部关闭，速度恢复 1×", "Changes off. Speed restored to 1×"));
         }
 
         private void ResetWorldSpeed()
@@ -520,7 +522,7 @@ namespace DawnTrainer
                 {
                     diagnostic = false; visible = true; page = TrainerView.PageTargets;
                     Reset(); TransientSingleton<TimeManager>.CurrentInstance.fakePause();
-                    Notify("自检完成，当前为未保存的测试地图");
+                    Notify(Lang.Pick("自检完成，当前为未保存的测试地图", "Checks complete. This test map is unsaved."));
                     if (Array.IndexOf(Environment.GetCommandLineArgs(), "--trainer-test-quit") >= 0) Application.Quit();
                 }
             }

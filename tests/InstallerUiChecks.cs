@@ -60,6 +60,20 @@ internal static class InstallerUiChecks
 
     private static void RunChecks(string sandbox, string selectionGame, string gamePath, bool environmentDiscovery)
     {
+            foreach (string culture in new[] { "en-US", "zh-TW", "de-DE", "zh-CN" })
+            {
+                Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo(culture);
+                bool chinese = culture.StartsWith("zh");
+                using (InstallerWindow localized = new InstallerWindow())
+                using (Bitmap image = localized.RenderPreview())
+                {
+                    Check(localized.Text.Contains(chinese ? "安装向导" : "Setup") &&
+                        Field<Button>(localized, "installButton").Text == (chinese ? "安装 / 更新" : "Install / Update") &&
+                        InstallerHost.ReadGuide().Contains(chinese ? "界面语言" : "Settings → Language"),
+                        "localized setup, actions and help " + culture);
+                    image.Save(Path.Combine(sandbox, culture + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
             using (InstallerWindow window = new InstallerWindow())
             {
                 using (Bitmap preview = window.RenderPreview())

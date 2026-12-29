@@ -19,11 +19,12 @@ if (Test-Path -LiteralPath $testOutput) { throw 'Installer UI tests require a ne
 New-Item -ItemType Directory -Path $testOutput | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Mono.Cecil.dll') -Destination (Join-Path $testOutput 'Mono.Cecil.dll')
 $testExe = Join-Path $testOutput 'InstallerUiChecks.exe'
-$sources = @('Installer.cs','InstallerCompatibility.cs','InstallerHost.cs','GameDiscovery.cs','InstallerWindow.cs') | ForEach-Object { Join-Path (Join-Path $PSScriptRoot 'src') $PSItem }
+$sources = @('SetupText.cs','Installer.cs','InstallerCompatibility.cs','InstallerHost.cs','GameDiscovery.cs','InstallerWindow.cs') | ForEach-Object { Join-Path (Join-Path $PSScriptRoot 'src') $PSItem }
 $resources = @{
     'Mono.Cecil.dll' = 'Mono.Cecil.dll'
     'DawnOfManTrainer.dll' = 'DawnOfManTrainer.dll'
     '使用说明.txt' = 'Guide.txt'
+    'Guide.en.txt' = 'Guide.en.txt'
     'Mono.Cecil.LICENSE.txt' = 'License.txt'
 }.GetEnumerator() | ForEach-Object { '/resource:' + (Join-Path $PSScriptRoot $PSItem.Key) + ',DawnTrainer.Bundle.' + $PSItem.Value }
 & $compilerPath /nologo /target:exe /langversion:5 /warn:4 /warnaserror+ /main:InstallerUiChecks /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll ('/reference:' + (Join-Path $PSScriptRoot 'Mono.Cecil.dll')) ('/out:' + $testExe) $resources $sources (Join-Path $PSScriptRoot 'tests\InstallerUiChecks.cs')

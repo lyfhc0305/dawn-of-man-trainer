@@ -1,10 +1,15 @@
 # 人类黎明内置修改器 · Dawn of Man Trainer
 
-在游戏内按 **F11** 打开控制台，管理人物状态、资源、动物、建筑与世界。面板停靠在屏幕右侧，不挡住地图中央，可收起为窄栏或拖成浮动窗口。
+**[下载独立版 v2.3.0 / Download ZIP](https://github.com/lyfhc0305/dawn-of-man-trainer/releases/download/v2.3.0/DawnOfManTrainer-v2.3.0.zip)** · [版本说明与校验文件](https://github.com/lyfhc0305/dawn-of-man-trainer/releases/tag/v2.3.0) · [English guide](Guide.en.txt)
 
-当前源码版本为 **v2.2.1**。这次修复了新增矿点的存档保护、原文件备份校验、生成队列、接口适配和“全部关闭”的确认行为。
+在游戏内按 **F11** 管理人物状态、资源、动物、建筑与世界。**设置 → 界面语言** 可选跟随游戏、简体中文或 English。默认跟随游戏，中文游戏显示简体中文，其余语言显示英文。安装器跟随 Windows 显示语言。
 
-**[下载 v2.2.1 安装包](https://github.com/lyfhc0305/dawn-of-man-trainer/releases/download/v2.2.1/DawnOfManTrainer-v2.2.1.zip)** · [版本说明与校验文件](https://github.com/lyfhc0305/dawn-of-man-trainer/releases/tag/v2.2.1)。仓库的 **Code → Download ZIP** 是源码，不能直接安装。
+**独立版与工坊版二选一。**
+
+- **独立版**　完全退出游戏，解压上方安装包，运行“人类黎明修改器安装器.exe”，点击“安装 / 更新”。仓库的 Code → Download ZIP 只包含源码。
+- **[Steam 工坊版 v2.3.0 W5](https://steamcommunity.com/sharedfiles/filedetails/?id=3858801082)**　首次订阅后解压订阅目录内的 DawnTrainer-Setup.zip，运行一次 DawnTrainer-Setup.exe。已安装前置的玩家等待 Steam 下载完成，重启游戏即可。
+
+**English**　Choose either the standalone ZIP or the Steam Workshop edition. For standalone setup, exit the game, extract the ZIP and run the installer. Press **F11 → Settings → Language** to select Auto, 简体中文 or English. Auto follows the game and uses English for non-Chinese languages. Setup follows the Windows display language.
 
 安装时按当前游戏接口逐项适配，不再只允许已登记的游戏文件哈希；失效功能单独显示“暂不可用”，其他功能继续使用。Steam 更新游戏后，退出游戏并重新运行新版安装器。更新时保留旧版原文件，卸载不会把新游戏还原成旧版本。详见 [更新兼容与单项提示](docs/更新兼容与单项提示.txt)。
 
@@ -12,11 +17,13 @@
 
 ## 截图
 
+![中英双语设置 / Language settings](docs/previews/2.3.0-languages.jpg)
+
 ![六个主要页面](docs/previews/2.1.0-主要页面.png)
 
 ![收起窄栏、物资包与确认状态](docs/previews/2.1.0-收起与状态.png)
 
-截图由界面代码离线渲染，物品与动物图标为示意；游戏内显示原始贴图。
+设置图为 v2.3.0 工坊版双语预览，其他页面沿用 v2.1.0 的界面预览。图片由界面代码离线渲染，游戏内显示原始物品和动物图标。
 
 ## 功能
 
@@ -28,7 +35,7 @@
 | 生成 | 资源：游戏内全部物品，可按名称或英文 ID 搜索、分类与收藏；动物：物种、年龄、性别；物资包：保存多种资源清单，一次添加整包；地形资源：在地图点选位置添加燧石、铜、锡、铁矿点 |
 | 世界 | 1–15 任意整数倍速度、五种天气、邀请移民和商人、打开面板时自动暂停 |
 | 效率 | “速度”标签：建造、制作、晾晒、采集、农牧五类工作的进度倍率；“容量”标签：仓储、人力搬运、拖板与拖车的容量倍率 |
-| 设置 | 三个动作快捷键的启用与改键、停靠位置、界面大小；收藏、物资包等偏好自动保存 |
+| 设置 | 三个动作快捷键的启用与改键、停靠位置、界面大小与界面语言，收藏、物资包等偏好自动保存 |
 
 ### 效率倍率
 
@@ -58,7 +65,7 @@
 
 适用于 Windows 上的 Steam 版 Dawn of Man 1.8.3 / 1.8.4。安装器会校验游戏程序集，不匹配时不会安装。
 
-1. 完整解压对应版本的安装包，例如 `DawnOfManTrainer-v2.2.1.zip`。
+1. 完整解压对应版本的安装包，例如 `DawnOfManTrainer-v2.3.0.zip`。
 2. **完全退出游戏**，双击 `人类黎明修改器安装器.exe`，等待自动查找游戏。
 3. 没找到时点“浏览…”，选择同时包含 `DawnOfMan.exe` 和 `DawnOfMan_Data` 的游戏文件夹。不清楚位置时，可在 Steam 库中右键游戏，选择“管理”中的“浏览本地文件”。
 4. 点击“安装 / 更新”，查看结果。出现橙色提示时，先确认受影响的功能和存档限制。
@@ -96,6 +103,11 @@
 - 安装包随附第三方依赖 Mono.Cecil 0.11.6，许可证见 [Mono.Cecil.LICENSE.txt](Mono.Cecil.LICENSE.txt)。仓库和安装包均不包含游戏原程序集或游戏素材。
 
 ## 更新记录
+
+**v2.3.0 · 2026-12-29**
+
+- 面板、提示、物品和动物目录、帮助支持中英文，可在设置页切换，恢复默认后跟随游戏。
+- 两版安装器跟随 Windows 显示语言。工坊 W5 随附前置 v1.1，沿用 v1.0 加载器，老用户无需重装。
 
 **v2.2.1 · 2026-12-12**
 - 分开检查矿点存档字段、读写重建和选址功能。安装和验证出现限制时在窗口中显示提示。

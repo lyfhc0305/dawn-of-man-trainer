@@ -132,7 +132,10 @@ internal static class RegressionChecks
                 MethodDefinition method = installed.MainModule.GetType(parts[0]).Methods.Single(m => m.Name == parts[1]);
                 Check(Calls(method, "DawnTrainer.Trainer", "BlockInput"), "installed input gate intact: " + gate);
             }
-            Check((string)trainer.Fields.Single(f => f.Name == "Version").Constant == "2.2.1", "shipping version is 2.2.1");
+            Check((string)trainer.Fields.Single(f => f.Name == "Version").Constant == "2.3.0", "shipping version is 2.3.0");
+            Check(Calls(trainer.Methods.Single(m=>m.Name=="ReadGameLanguage"),"DawnOfMan.Settings","getLanguage") &&
+                Calls(trainer.Methods.Single(m=>m.Name=="Tick"),"DawnTrainer.Trainer","RefreshLanguage"),
+                "shipping runtime polls actual game language");
             TypeDefinition terrain = installed.MainModule.GetType("DawnOfMan.TerrainManager");
             Check(terrain.NestedTypes.Single(t => t.Name == "SaveState").Fields.Any(f => f.Name == "DawnTrainerDepositsV1" && f.FieldType.FullName == "System.String"), "terrain save includes the versioned added-deposit field");
             Check(Calls(terrain.Methods.Single(m => m.Name == "initEnd"), "DawnTrainer.Trainer", "RestoreTerrainDeposits") &&

@@ -2,7 +2,7 @@ param(
     [string]$OutputPath = ''
 )
 $ErrorActionPreference = 'Stop'
-$version = '2.2.1'
+$version = '2.3.0'
 if (-not $OutputPath) { $OutputPath = Join-Path $PSScriptRoot "release\v$version" }
 if (-not [IO.Path]::IsPathRooted($OutputPath)) { $OutputPath = Join-Path $PSScriptRoot $OutputPath }
 $destination = [IO.Path]::GetFullPath($OutputPath)
@@ -23,6 +23,7 @@ try {
 $payload = @{
     'DawnOfManTrainer.dll' = 'DawnOfManTrainer.dll'
     'Guide.txt' = '使用说明.txt'
+    'Guide.en.txt' = 'Guide.en.txt'
     'Mono.Cecil.dll' = 'Mono.Cecil.dll'
     'License.txt' = 'Mono.Cecil.LICENSE.txt'
 }
@@ -41,6 +42,7 @@ try {
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 $releaseFiles = @(
     @{ Source = 'Installer.exe'; Name = '人类黎明修改器安装器.exe' },
+    @{ Source = 'Guide.en.txt'; Name = 'Guide.en.txt' },
     @{ Source = '使用说明.txt'; Name = '使用说明.txt' },
     @{ Source = 'docs\地形资源容错修复说明.txt'; Name = '地形资源容错修复说明.txt' },
     @{ Source = 'docs\更新兼容与单项提示.txt'; Name = '更新兼容与单项提示.txt' },

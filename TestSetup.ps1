@@ -39,12 +39,13 @@ $metadata = [Reflection.Assembly]::Load($bytes)
 $resources = @($metadata.GetManifestResourceNames())
 Check ($resources -contains 'DawnTrainer.Bundle.Mono.Cecil.dll') 'Mono.Cecil embedded'
 Check ($resources -contains 'DawnTrainer.Bundle.DawnOfManTrainer.dll') 'trainer embedded'
+Check ($resources -contains 'DawnTrainer.Bundle.Guide.en.txt') 'English guide embedded'
 Check ($resources -contains 'DawnTrainer.Bundle.Guide.txt') 'guide embedded'
 Check ($resources -contains 'DawnTrainer.Bundle.License.txt') 'third-party license embedded'
 RunSetup @('--help')
-Check ($script:lastOutput.Contains('图形安装界面')) 'standalone help writes UTF-8 output'
+Check ($script:lastOutput.Contains('图形安装界面') -or $script:lastOutput.Contains('Double-click Installer.exe')) 'standalone help writes UTF-8 output'
 RunSetup @('--unknown') 1
-Check ($script:lastOutput.Contains('未知选项')) 'unknown option rejected'
+Check ($script:lastOutput.Contains('未知选项') -or $script:lastOutput.Contains('Unknown option')) 'unknown option rejected'
 $sandbox = Join-Path $work '测试游戏 Dawn of Man'
 $managed = Join-Path $sandbox 'DawnOfMan_Data\Managed'
 New-Item -ItemType Directory -Path $managed | Out-Null
@@ -74,7 +75,7 @@ $goodRecord = [IO.File]::ReadAllBytes($record)
 [IO.File]::WriteAllLines($record, @($lines[0], $lines[1], "original=$installedHash"))
 try {
     RunSetup @('--verify', $sandbox) 1
-    Check ($script:lastOutput.Contains('原文件哈希不匹配')) 'standalone reports mismatched original during verification'
+    Check ($script:lastOutput.Contains('原文件哈希不匹配') -or $script:lastOutput.Contains('Backup hash differs')) 'standalone reports mismatched original during verification'
     RunSetup @('--uninstall', $sandbox) 1
     Check ((FileHash $assembly) -eq $installedHash -and (Test-Path -LiteralPath $plugin)) 'rejected uninstall leaves installed copy intact'
 } finally { [IO.File]::WriteAllBytes($record, $goodRecord) }
@@ -97,7 +98,7 @@ try {
     }
 } finally { $patchedAssembly.Dispose() }
 RunSetup @('--verify', $sandbox)
-Check ($script:lastOutput.Contains('安装状态')) 'installed verify checks backup and hooks'
+Check ($script:lastOutput.Contains('安装状态') -or $script:lastOutput.Contains('Installation, backup')) 'installed verify checks backup and hooks'
 RunSetup @($sandbox)
 Check ((FileHash $assembly) -eq $installedHash) 'reinstall is deterministic'
 RunSetup @('--uninstall', $sandbox)
@@ -105,7 +106,7 @@ Check ((FileHash $assembly) -eq $originalHash) 'uninstall restores exact origina
 Check (-not (Test-Path -LiteralPath $plugin)) 'uninstall removes trainer plugin'
 Check (Test-Path -LiteralPath (Join-Path $sandbox 'DawnTrainer\Assembly-CSharp.dll.original')) 'uninstall retains original backup'
 RunSetup @('--verify', (Join-Path $work '不存在的游戏')) 1
-Check ($script:lastOutput.Contains('找不到游戏程序集')) 'invalid game path produces readable failure'
+Check ($script:lastOutput.Contains('找不到游戏程序集') -or $script:lastOutput.Contains('Game assembly missing')) 'invalid game path produces readable failure'
 Check ((FileHash $realAssembly) -eq $realBefore) 'real game assembly remains unchanged'
 Check (@(Get-ChildItem -LiteralPath $standaloneFolder -File).Count -eq 1) 'setup never requires adjacent payload DLLs'
 $remainingExtractedFolders = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'DawnTrainer-setup-*' | Where-Object { $initialExtractedFolders -notcontains $PSItem.FullName })

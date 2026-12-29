@@ -21,9 +21,9 @@ namespace DawnTrainer
 
     internal sealed partial class UiModel
     {
-        internal string Version = "2.2.1", Search = "", Quantity = "10", AnimalQuantity = "1", Status = "准备就绪";
+        internal string Version = "2.3.0", Search = "", Quantity = "10", AnimalQuantity = "1", Status = Lang.Pick("准备就绪", "Ready");
         internal readonly List<UiItem> Deposits = new List<UiItem>();
-        internal string SelectedDeposit = "", TerrainPosition = "尚未选择位置", TerrainIssue = "";
+        internal string SelectedDeposit = "", TerrainPosition = Lang.Pick("尚未选择位置", "No location selected"), TerrainIssue = "";
         internal bool TerrainPicking, TerrainPointSet;
         internal Dictionary<string,string> CompatibilityIssues = new Dictionary<string,string>();
         internal float DepositScroll;
@@ -65,9 +65,9 @@ namespace DawnTrainer
         internal string CompatibilityHint = "";
         internal string FeatureIssue(string id) { return TrainerCompatibility.Issue(CompatibilityIssues, id); }
         internal bool HitAction(UiRect rect, string id, bool enabled)
-        { string reason = FeatureIssue(id); if (reason != null && Hover(rect)) CompatibilityHint = "本项暂不可用：" + reason; return Hit(rect,id,enabled && reason == null); }
+        { string reason = FeatureIssue(id); if (reason != null && Hover(rect)) CompatibilityHint = Lang.Pick("本项暂不可用：", "Unavailable: ") + reason; return Hit(rect,id,enabled && reason == null); }
         internal float SliderAction(UiRect rect, string id, float value, float minimum, float maximum)
-        { if (FeatureIssue(id) != null) { if (Hover(rect)) CompatibilityHint = "本项暂不可用：" + FeatureIssue(id); return value; } return Slider(rect,id,value,minimum,maximum); }
+        { if (FeatureIssue(id) != null) { if (Hover(rect)) CompatibilityHint = Lang.Pick("本项暂不可用：", "Unavailable: ") + FeatureIssue(id); return value; } return Slider(rect,id,value,minimum,maximum); }
         internal abstract void Fill(UiRect rect, string color, float radius);
         internal abstract void Text(UiRect rect, string text, int size, string color, bool bold, int align);
         internal abstract void Line(float x1, float y1, float x2, float y2, string color, float width);
@@ -102,10 +102,16 @@ namespace DawnTrainer
         private const string Ok = "#8ECDB4", Warn = "#D9BC82", InputFill = "#15130F";
         private const float X0 = 72, BodyW = 312, Right = X0 + BodyW, BodyY = 98, FooterY = Height - 40;
 
-        private static readonly string[] Pages = { "常用功能", "选中目标", "生成物品", "世界控制", "效率倍率", "设置", "使用说明" };
-        private static readonly string[] RailLabels = { "常用", "选中", "生成", "世界", "效率", "设置" };
+        private static readonly string[] PagesZh = { "常用功能", "选中目标", "生成物品", "世界控制", "效率倍率", "设置", "使用说明" };
+        private static readonly string[] PagesEn = { "Overview", "Selection", "Spawn", "World", "Multipliers", "Settings", "Help" };
+        private static string[] Pages { get { return Lang.Chinese ? PagesZh : PagesEn; } }
+        private static readonly string[] RailLabelsZh = { "常用", "选中", "生成", "世界", "效率", "设置" };
+        private static readonly string[] RailLabelsEn = { "Home", "Select", "Spawn", "World", "Rates", "Settings" };
+        private static string[] RailLabels { get { return Lang.Chinese ? RailLabelsZh : RailLabelsEn; } }
         private static readonly string[] RailIcons = { "home", "target", "spawn", "sun", "gauge", "gear" };
-        private static readonly string[] StatNames = { "健康", "饱食", "口渴", "温度", "体力", "休息", "精神" };
+        private static readonly string[] StatNamesZh = { "健康", "饱食", "口渴", "温度", "体力", "休息", "精神" };
+        private static readonly string[] StatNamesEn = { "Health", "Food", "Water", "Temp.", "Stamina", "Rest", "Morale" };
+        private static string[] StatNames { get { return Lang.Chinese ? StatNamesZh : StatNamesEn; } }
         private static readonly string[] StatIcons = { "health", "food", "thirst", "temp", "stamina", "rest", "mind" };
         private static readonly float[] SpeedPresets = { .25f, .5f, 1, 2, 4, 8, 15 };
 
@@ -122,7 +128,7 @@ namespace DawnTrainer
         // ---------- controls ----------
         private static bool Button(UiCanvas c, UiRect r, string id, string label, int style, bool enabled, int size = 13)
         {
-            if (c.FeatureIssue(id) != null) { enabled = false; label = "暂不可用"; }
+            if (c.FeatureIssue(id) != null) { enabled = false; label = Lang.Pick("暂不可用", "N/A"); }
             bool hover = enabled && c.Hover(r);
             // Styles: 0 normal, 1 primary, 2 danger outline, 3 danger solid (an armed confirmation).
             string fill = style == 1 ? Primary : style == 2 ? DangerFill : style == 3 ? Danger : Raise;
@@ -135,7 +141,7 @@ namespace DawnTrainer
             return c.HitAction(r, id, enabled);
         }
         // An armed confirmation names the action and counts down to its expiry.
-        private static string ConfirmLabel(UiModel m, string label) { return m.ArmedSeconds > 0 ? label + "（" + m.ArmedSeconds + "）" : label; }
+        private static string ConfirmLabel(UiModel m, string label) { return m.ArmedSeconds > 0 ? label + Lang.Pick("（", " (") + m.ArmedSeconds + Lang.Pick("）", ")") : label; }
         private static float ButtonWidth(UiCanvas c, string label, int size) { return Math.Max(64, (float)Math.Ceiling(c.Measure(label, size, false)) + 26); }
         // A destructive button that needs confirmation runs on its second click; the runtime expires the armed state.
         private static bool Confirmed(UiModel m, string id, bool needed, bool clicked)
@@ -349,7 +355,7 @@ namespace DawnTrainer
                 string fill = selected ? SelFillSide : hover ? RailHover : Side, ink = selected ? Accent : hover ? Muted : Quiet;
                 if (selected || hover) c.Fill(r, fill, 10);
                 Glyph(c, RailIcons[i], r.X + 13, r.Y + 7, 20, ink, fill);
-                c.Text(R(r.X, r.Y + 30, r.W, 16), RailLabels[i], 12, selected ? AccentInk : ink, false, 1);
+                c.Text(R(1, r.Y + 30, RailWidth - 2, 16), RailLabels[i], i == PageSettings && !Lang.Chinese ? 11 : 12, selected ? AccentInk : ink, false, 1);
                 if (i == PageTargets && m.Ready && m.SelectionCount > 0) Badge(c, r.X + r.W + 3, r.Y + 1, m.SelectionCount > 99 ? "99+" : m.SelectionCount.ToString());
                 if (i == PageEfficiency && m.Ready && AnyMultiplier(m)) c.Fill(R(r.X + r.W - 14, r.Y + 7, 6, 6), Accent, 3);
                 if (c.HitAction(r, "nav." + i, true))
@@ -369,7 +375,7 @@ namespace DawnTrainer
             }
             // Collapsed: the current speed, a pause toggle and expansion stay within reach.
             c.Fill(R(8, h - 124, 40, 26), Surface, 8);
-            c.Text(R(8, h - 124, 40, 26), m.Ready ? (m.AutoPauseActive || m.Speed == 0 ? "暂停" : FormatSpeed(m.Speed)) : "—", 12, m.AutoPauseActive ? AccentInk : TextMain, true, 1);
+            c.Text(R(8, h - 124, 40, 26), m.Ready ? (m.AutoPauseActive || m.Speed == 0 ? Lang.Pick("暂停", "Pause") : FormatSpeed(m.Speed)) : "—", 12, m.AutoPauseActive ? AccentInk : TextMain, true, 1);
             UiRect pause = R(11, h - 90, 34, 34), expand = R(11, h - 48, 34, 34);
             bool pauseHover = m.Ready && c.Hover(pause), expandHover = c.Hover(expand);
             if (pauseHover) c.Fill(pause, RailHover, 9);
@@ -383,7 +389,7 @@ namespace DawnTrainer
         private static void DrawHeader(UiCanvas c, UiModel m, int page)
         {
             c.Text(R(X0, 14, 170, 24), Pages[page], 17, TextMain, true, 0);
-            if (m.AutoPauseActive) { UiRect pill = R(256, 16, 66, 20); c.Fill(pill, SelFillBg, 10); c.Text(pill, "面板暂停", 12, AccentInk, false, 1); }
+            if (m.AutoPauseActive) { UiRect pill = R(256, 16, 66, 20); c.Fill(pill, SelFillBg, 10); c.Text(pill, Lang.Pick("面板暂停", "Paused"), 12, AccentInk, false, 1); }
             UiRect collapse = R(330, 12, 28, 28), close = R(362, 12, 28, 28);
             bool hc = c.Hover(collapse), hx = c.Hover(close);
             if (hc) c.Fill(collapse, Raise, 7);
@@ -423,7 +429,7 @@ namespace DawnTrainer
             {
                 // Spawning can come from the catalog, a pack or a building supply; stopping is always in the same place.
                 UiRect stop = R(Width - 10 - 56, FooterY + 8, 56, 24);
-                if (Button(c, stop, "spawn.cancel", "停止", 2, true, 12)) m.Emit("spawn.cancel", "");
+                if (Button(c, stop, "spawn.cancel", Lang.Pick("停止", "Stop"), 2, true, 12)) m.Emit("spawn.cancel", "");
                 statusRight = stop.X - 8;
             }
             else if (m.Ready)
@@ -432,19 +438,19 @@ namespace DawnTrainer
                 if (n > 0 && resetArmed)
                 {
                     // The global switch-off runs only on a second click, before the runtime expires the armed state.
-                    string label = ConfirmLabel(m, "确认全部关闭"); float w = c.Measure(label, 12, true) + 22;
+                    string label = ConfirmLabel(m, Lang.Pick("确认全部关闭", "Turn all off?")); float w = c.Measure(label, 12, true) + 22;
                     UiRect confirm = R(Width - 10 - w, FooterY + 8, w, 24);
                     if (Confirmed(m, "reset", true, Button(c, confirm, "reset", label, 3, true, 12))) m.Emit("reset", "");
                     statusRight = confirm.X - 8;
                 }
                 else if (n == 0)
                 {
-                    float w = c.Measure("无修改", 12, false) + 20; UiRect chip = R(Width - 10 - w, FooterY + 8, w, 24);
-                    c.Fill(chip, Surface, 12); c.Text(chip, "无修改", 12, Quiet, false, 1); statusRight = chip.X - 8;
+                    float w = c.Measure(Lang.Pick("无修改", "None"), 12, false) + 20; UiRect chip = R(Width - 10 - w, FooterY + 8, w, 24);
+                    c.Fill(chip, Surface, 12); c.Text(chip, Lang.Pick("无修改", "None"), 12, Quiet, false, 1); statusRight = chip.X - 8;
                 }
                 else
                 {
-                    string label = n + " 项生效"; float tw = c.Measure(label, 12, false), w = 10 + 6 + 6 + tw + 6 + 20;
+                    string label = n + Lang.Pick(" 项生效", " active"); float tw = c.Measure(label, 12, false), w = 10 + 6 + 6 + tw + 6 + 20;
                     UiRect chip = R(Width - 10 - w, FooterY + 8, w, 24), open = R(chip.X, chip.Y, w - 22, 24), reset = R(chip.X + w - 22, chip.Y, 22, 24);
                     c.Fill(chip, c.Hover(open) ? Raise : Surface, 12);
                     c.Fill(R(chip.X + 10, chip.Y + 9, 6, 6), Accent, 3);
@@ -458,7 +464,7 @@ namespace DawnTrainer
             // A notice that does not fit wraps onto a second line instead of losing its end.
             // While the reset waits for its second click, the status says what that click will turn off.
             bool explain = resetArmed && m.Ready && !m.Busy && ActiveItems(m).Count > 0;
-            string status = c.CompatibilityHint.Length > 0 ? c.CompatibilityHint : explain ? "将关闭 " + ActiveItems(m).Count + " 项修改" : m.Status;
+            string status = c.CompatibilityHint.Length > 0 ? c.CompatibilityHint : explain ? Lang.Pick("将关闭 ", "Turn off ") + ActiveItems(m).Count + Lang.Pick(" 项修改", " changes?") : m.Status;
             float tx = X0 + 14, available = statusRight - tx; string[] lines = TwoLines(c, status, available, 12);
             string ink = m.StatusError || explain ? Danger : Muted;
             c.Fill(R(X0, FooterY + (lines.Length > 1 ? 9 : 17), 7, 7), m.StatusError || explain ? Danger : m.Busy ? Accent : m.Ready ? Ok : Warn, 3.5f);
@@ -473,7 +479,7 @@ namespace DawnTrainer
             int fit = 1;
             while (fit < text.Length && c.Measure(text.Substring(0, fit + 1), size, false) <= width) fit++;
             int split = fit;
-            for (int i = fit; i > Math.Max(0, fit - 6); i--) if ("，；、：。 ".IndexOf(text[i - 1]) >= 0) { split = i; break; }
+            for (int i = fit; i > Math.Max(0, fit - 6); i--) if (Lang.Pick("，；、：。 ", ",;: .").IndexOf(text[i - 1]) >= 0) { split = i; break; }
             return new string[] { text.Substring(0, split), Short(c, text.Substring(split).TrimStart(), width, size) };
         }
 
@@ -490,9 +496,9 @@ namespace DawnTrainer
             float y = top + (FooterY - top) / 2 - 70;
             c.Fill(R(X0 + BodyW / 2 - 24, y, 48, 48), Surface, 14);
             Glyph(c, "logo", X0 + BodyW / 2 - 13, y + 11, 26, Accent, Surface);
-            c.Text(R(X0, y + 64, BodyW, 24), "进入地图后开始使用", 16, TextMain, true, 1);
-            c.Text(R(X0, y + 92, BodyW, 18), "新建游戏或载入存档，即可管理人物、资源与世界", 12, Muted, false, 1);
-            c.Text(R(X0, y + 114, BodyW, 18), "Shift+F11 隐藏此面板，继续游戏", 12, Quiet, false, 1);
+            c.Text(R(X0, y + 64, BodyW, 24), Lang.Pick("进入地图后开始使用", "Load a map to start"), 16, TextMain, true, 1);
+            c.Text(R(X0, y + 92, BodyW, 18), Lang.Pick("新建游戏或载入存档，即可管理人物、资源与世界", "Start or load a game to manage your settlement"), 12, Muted, false, 1);
+            c.Text(R(X0, y + 114, BodyW, 18), Lang.Pick("Shift+F11 隐藏此面板，继续游戏", "Shift+F11 hides this panel"), 12, Quiet, false, 1);
         }
 
         // ---------- active modifications ----------
@@ -502,23 +508,28 @@ namespace DawnTrainer
         private static int[] SpeedMultipliers(UiModel m) { return new int[] { m.BuildMultiplier, m.CraftMultiplier, m.DryMultiplier, m.GatherMultiplier, m.FarmMultiplier }; }
         private static int[] CapacityMultipliers(UiModel m) { return new int[] { m.StorageMultiplier, m.CarryMultiplier, m.TransportMultiplier }; }
         private static readonly string[] SpeedKeys = { "build", "craft", "dry", "gather", "farm" }, CapacityKeys = { "storage", "carry", "transport" };
-        private static readonly string[] SpeedNames = { "建造速度", "制作速度", "晾晒速度", "采集速度", "农牧速度" }, CapacityNames = { "仓储容量", "人力搬运", "运输工具容量" };
-        // Everything "关闭所有开关" resets, so the list and the footer count describe exactly what reset would change.
+        private static readonly string[] SpeedNamesZh = { "建造速度", "制作速度", "晾晒速度", "采集速度", "农牧速度" };
+        private static readonly string[] SpeedNamesEn = { "Building", "Crafting", "Drying", "Gathering", "Farming" };
+        private static string[] SpeedNames { get { return Lang.Chinese ? SpeedNamesZh : SpeedNamesEn; } }
+        private static readonly string[] CapacityNamesZh = { "仓储容量", "人力搬运", "运输工具容量" };
+        private static readonly string[] CapacityNamesEn = { "Storage", "Carrying", "Transport" };
+        private static string[] CapacityNames { get { return Lang.Chinese ? CapacityNamesZh : CapacityNamesEn; } }
+        // Everything Lang.Pick("关闭所有开关", "Turn all off") resets, so the list and the footer count describe exactly what reset would change.
         internal static List<string[]> ActiveItems(UiModel m)
         {
             List<string[]> list = new List<string[]>();
-            for (int i = 0; i < 7; i++) if (m.Locks[i]) list.Add(new string[] { "lock." + i, StatNames[i], "保持满值", "" });
-            if (m.Domestic) list.Add(new string[] { "domestic", "人物保护", "含玩家家畜", "" });
+            for (int i = 0; i < 7; i++) if (m.Locks[i]) list.Add(new string[] { "lock." + i, StatNames[i], Lang.Pick("保持满值", "Keep full"), "" });
+            if (m.Domestic) list.Add(new string[] { "domestic", Lang.Pick("人物保护", "Villagers"), Lang.Pick("含玩家家畜", "Incl. livestock"), "" });
             if (m.Ready)
             {
-                if (m.Speed != 1) list.Add(new string[] { "speed", "游戏速度", "", m.Speed == 0 ? "已暂停" : FormatSpeed(m.Speed) });
+                if (m.Speed != 1) list.Add(new string[] { "speed", Lang.Pick("游戏速度", "Game speed"), "", m.Speed == 0 ? Lang.Pick("已暂停", "Paused") : FormatSpeed(m.Speed) });
                 int[] speeds = SpeedMultipliers(m), capacities = CapacityMultipliers(m);
                 for (int i = 0; i < speeds.Length; i++) if (speeds[i] != 1) list.Add(new string[] { "multiplier." + SpeedKeys[i], SpeedNames[i], "", speeds[i] + "×" });
                 for (int i = 0; i < capacities.Length; i++) if (capacities[i] != 1) list.Add(new string[] { "multiplier." + CapacityKeys[i], CapacityNames[i], "", capacities[i] + "×" });
             }
-            if (m.BuildHotkey) list.Add(new string[] { "hotkey.build", "快捷键 " + KeyName(m.Preferences.Keys[0]), "快速完成建造", "" });
-            if (m.KillHotkey) list.Add(new string[] { "hotkey.kill", "快捷键 " + KeyName(m.Preferences.Keys[1]), "杀死选中单位", "" });
-            if (m.GiveHotkey) list.Add(new string[] { "hotkey.give", "快捷键 " + KeyName(m.Preferences.Keys[2]), "重复添加资源", "" });
+            if (m.BuildHotkey) list.Add(new string[] { "hotkey.build", Lang.Pick("快捷键 ", "Key ") + KeyName(m.Preferences.Keys[0]), Lang.Pick("快速完成建造", "Finish building"), "" });
+            if (m.KillHotkey) list.Add(new string[] { "hotkey.kill", Lang.Pick("快捷键 ", "Key ") + KeyName(m.Preferences.Keys[1]), Lang.Pick("杀死选中单位", "Kill selection"), "" });
+            if (m.GiveHotkey) list.Add(new string[] { "hotkey.give", Lang.Pick("快捷键 ", "Key ") + KeyName(m.Preferences.Keys[2]), Lang.Pick("重复添加资源", "Repeat resource drop"), "" });
             return list;
         }
         private static void TurnOff(UiModel m, string key)
@@ -536,7 +547,7 @@ namespace DawnTrainer
         private static void DrawHome(UiCanvas c, UiModel m)
         {
             int enabled = 0; foreach (bool v in m.Locks) if (v) enabled++;
-            Section(c, BodyY, "属性锁定", null, null, false);
+            Section(c, BodyY, Lang.Pick("属性锁定", "Lock vitals"), null, null, false);
             float tileW = (BodyW - 18) / 4f;
             // Seven stat locks and an eighth tile that locks or releases all of them.
             for (int i = 0; i < 8; i++)
@@ -545,31 +556,31 @@ namespace DawnTrainer
                 bool all = i == 7, on = all ? enabled == 7 : m.Locks[i];
                 string fill = Tile(c, r, on);
                 Glyph(c, all ? "lock" : StatIcons[i], r.X + (tileW - 19) / 2, r.Y + 8, 19, on ? Accent : Muted, fill);
-                c.Text(R(r.X, r.Y + 29, r.W, 17), all ? "全部" : StatNames[i], 13, TextMain, false, 1);
-                c.Text(R(r.X, r.Y + 46, r.W, 14), all ? (enabled == 7 ? "全部锁定" : enabled + "/7 已锁定") : on ? "保持满值" : "自然消耗", 12, on ? AccentInk : Quiet, false, 1);
+                c.Text(R(r.X, r.Y + 29, r.W, 17), all ? Lang.Pick("全部", "All") : StatNames[i], 13, TextMain, false, 1);
+                c.Text(R(r.X, r.Y + 46, r.W, 14), all ? (enabled == 7 ? Lang.Pick("全部锁定", "All locked") : enabled + Lang.Pick("/7 已锁定", "/7 locked")) : on ? Lang.Pick("保持满值", "Keep full") : Lang.Pick("自然消耗", "Normal"), 12, on ? AccentInk : Quiet, false, 1);
                 if (c.HitAction(r, all ? "stats.all" : "lock." + i, true)) { if (all) { for (int j = 0; j < 7; j++) m.Locks[j] = enabled != 7; } else m.Locks[i] = !on; }
             }
             // Livestock protection widens the scope of the locks above; it is not a stat of its own.
             UiRect scope = R(X0, 260, BodyW, 44);
             c.Fill(R(X0, 266, 32, 32), Surface, 9); Glyph(c, "paw", X0 + 7, 273, 18, m.Domestic ? Accent : Muted, Surface);
-            c.Text(R(X0 + 42, 263, BodyW - 96, 19), "同时保护家畜", 14, TextMain, false, 0);
-            c.Text(R(X0 + 42, 282, BodyW - 96, 16), m.Domestic ? "锁定也作用于玩家所属动物" : "锁定只作用于玩家人物", 12, m.Domestic ? AccentInk : Quiet, false, 0);
+            c.Text(R(X0 + 42, 263, BodyW - 96, 19), Lang.Pick("同时保护家畜", "Include livestock"), 14, TextMain, false, 0);
+            c.Text(R(X0 + 42, 282, BodyW - 96, 16), m.Domestic ? Lang.Pick("锁定也作用于玩家所属动物", "Locks also apply to your animals") : Lang.Pick("锁定只作用于玩家人物", "Locks only apply to villagers"), 12, m.Domestic ? AccentInk : Quiet, false, 0);
             m.Domestic = Switch(c, R(Right - 36, 272, 36, 20), "domestic", m.Domestic, scope);
 
-            Section(c, 318, "知识点 · 可用于解锁科技", null, null, false);
+            Section(c, 318, Lang.Pick("知识点 · 可用于解锁科技", "Knowledge · Unlock tech"), null, null, false);
             c.Text(R(X0, 336, 130, 32), m.Knowledge.ToString("N0", CultureInfo.InvariantCulture), 22, TextMain, true, 0);
             int[] amounts = { 10, 100, 1000 };
             for (int i = 0; i < 3; i++) if (Button(c, R(Right - 174 + i * 60, 337, 54, 30), "knowledge." + amounts[i], "+" + amounts[i], 0, true)) m.Emit("knowledge", amounts[i].ToString(CultureInfo.InvariantCulture));
 
             List<string[]> items = ActiveItems(m);
-            string resetLabel = m.ArmedAction == "reset" ? ConfirmLabel(m, "确认关闭") : "全部关闭";
-            bool resetClick = Section(c, 384, "正在生效 · " + items.Count + " 项", resetLabel, "active.reset", items.Count > 0 && !m.Busy);
+            string resetLabel = m.ArmedAction == "reset" ? ConfirmLabel(m, Lang.Pick("确认关闭", "Confirm")) : Lang.Pick("全部关闭", "All off");
+            bool resetClick = Section(c, 384, Lang.Pick("正在生效 · ", "Active · ") + items.Count + Lang.Pick(" 项", " entries"), resetLabel, "active.reset", items.Count > 0 && !m.Busy);
             if (Confirmed(m, "reset", true, resetClick)) m.Emit("reset", "");
             UiRect view = R(X0, 404, BodyW, FooterY - 8 - 404);
             if (items.Count == 0)
             {
-                c.Text(R(X0, 428, BodyW, 22), "当前没有生效的修改", 13, Muted, false, 1);
-                c.Text(R(X0, 452, BodyW, 18), "开启的锁定、倍率与快捷键会列在这里，可逐项关闭", 12, Quiet, false, 1);
+                c.Text(R(X0, 428, BodyW, 22), Lang.Pick("当前没有生效的修改", "No changes active"), 13, Muted, false, 1);
+                c.Text(R(X0, 452, BodyW, 18), Lang.Pick("开启的锁定、倍率与快捷键会列在这里，可逐项关闭", "Manage active locks, rates and hotkeys here"), 12, Quiet, false, 1);
                 return;
             }
             // Six 28-unit rows fit without scrolling, which covers the usual combinations.
@@ -595,7 +606,7 @@ namespace DawnTrainer
         // ---------- 生成 ----------
         private static void DrawSpawn(UiCanvas c, UiModel m)
         {
-            int tab = Segmented(c, R(X0, BodyY, BodyW, 32), new string[] { "spawn.tab.0", "spawn.tab.1", "spawn.tab.2", "spawn.tab.3" }, new string[] { "资源", "动物", "物资包", "地形资源" }, null, m.SpawnTab, true, 12);
+            int tab = Segmented(c, R(X0, BodyY, BodyW, 32), new string[] { "spawn.tab.0", "spawn.tab.1", "spawn.tab.2", "spawn.tab.3" }, new string[] { Lang.Pick("资源", "Items"), Lang.Pick("动物", "Animals"), Lang.Pick("物资包", "Packs"), Lang.Pick("地形资源", "Deposits") }, null, m.SpawnTab, true, 12);
             if (tab >= 0) m.SelectSpawnTab(tab);
             if (m.SpawnTab == 2) { DrawPacks(c, m); return; }
             if (!m.Ready) { DrawEmptyWorld(c, 140); return; }
@@ -605,8 +616,8 @@ namespace DawnTrainer
 
         private static void DrawTerrainDeposits(UiCanvas c, UiModel m)
         {
-            c.Text(R(X0, 142, BodyW, 20), "添加可开采的原生矿点", 14, TextMain, true, 0);
-            c.Text(R(X0, 167, BodyW, 18), "先选矿种，再点选地图上的空地", 12, Muted, false, 0);
+            c.Text(R(X0, 142, BodyW, 20), Lang.Pick("添加可开采的原生矿点", "Add a mineable deposit"), 14, TextMain, true, 0);
+            c.Text(R(X0, 167, BodyW, 18), Lang.Pick("先选矿种，再点选地图上的空地", "Choose a type, then pick open ground"), 12, Muted, false, 0);
             UiRect viewport = R(X0, 198, BodyW, 192);
             const float gap = 6, cellH = 82; float cellW = (BodyW - 14 - gap * 2) / 3;
             int rows = (m.Deposits.Count + 2) / 3;
@@ -622,12 +633,12 @@ namespace DawnTrainer
             }
             c.EndScroll();
             c.Fill(R(X0, 402, BodyW, 68), Surface, 10);
-            c.Text(R(X0 + 12, 410, BodyW - 24, 20), m.TerrainPicking ? "请点击面板外的地图空地" : m.TerrainPosition, 13, m.TerrainPicking ? AccentInk : TextMain, false, 0);
-            string hint = m.TerrainIssue.Length > 0 ? m.TerrainIssue : m.TerrainPicking ? "右键或 Esc 取消选择" : "避开水面、树木、建筑和已有矿点";
+            c.Text(R(X0 + 12, 410, BodyW - 24, 20), m.TerrainPicking ? Lang.Pick("请点击面板外的地图空地", "Click open ground on the map") : m.TerrainPosition, 13, m.TerrainPicking ? AccentInk : TextMain, false, 0);
+            string hint = m.TerrainIssue.Length > 0 ? m.TerrainIssue : m.TerrainPicking ? Lang.Pick("右键或 Esc 取消选择", "Right-click or Esc cancels") : Lang.Pick("避开水面、树木、建筑和已有矿点", "Avoid water, trees, buildings and deposits");
             c.Text(R(X0 + 12, 438, BodyW - 24, 18), Short(c, hint, BodyW - 24, 12), 12, m.TerrainIssue.Length > 0 ? Warn : Quiet, false, 0);
-            if (Button(c, R(X0, 482, 144, 36), "terrain.pick", m.TerrainPicking ? "取消位置选择" : m.TerrainPointSet ? "重新选择位置" : "点选地图位置", 0, true)) m.Emit("terrain.pick", "");
-            if (Button(c, R(X0 + 152, 482, 160, 36), "terrain.add", "添加矿点", 1, m.Deposits.Exists(d => d.Id == m.SelectedDeposit) && m.TerrainPointSet && !m.TerrainPicking && m.TerrainIssue.Length == 0 && !m.Busy)) m.Emit("terrain.add", "");
-            c.Text(R(X0, 530, BodyW, 18), "每次添加 1 处，位置和开采状态随存档保存", 12, Quiet, false, 0);
+            if (Button(c, R(X0, 482, 144, 36), "terrain.pick", m.TerrainPicking ? Lang.Pick("取消位置选择", "Cancel") : m.TerrainPointSet ? Lang.Pick("重新选择位置", "Change spot") : Lang.Pick("点选地图位置", "Pick location"), 0, true)) m.Emit("terrain.pick", "");
+            if (Button(c, R(X0 + 152, 482, 160, 36), "terrain.add", Lang.Pick("添加矿点", "Add deposit"), 1, m.Deposits.Exists(d => d.Id == m.SelectedDeposit) && m.TerrainPointSet && !m.TerrainPicking && m.TerrainIssue.Length == 0 && !m.Busy)) m.Emit("terrain.add", "");
+            c.Text(R(X0, 530, BodyW, 18), Lang.Pick("每次添加 1 处，位置和开采状态随存档保存", "One at a time. Deposits persist in saves."), 12, Quiet, false, 0);
         }
 
         private static List<UiItem> Filter(UiModel m, bool animal)
@@ -654,7 +665,7 @@ namespace DawnTrainer
             Glyph(c, "search", X0 + 10, 149, 16, Quiet, Surface);
             string next = c.Input(R(X0 + 32, 143, BodyW - 66, 28), "search", m.Search, 60, false);
             if (next != m.Search) { m.Search = next; ResetScroll(m, animal); }
-            if (String.IsNullOrEmpty(m.Search)) c.Text(R(X0 + 36, 140, BodyW - 70, 34), animal ? "搜索动物名称或英文 ID" : "搜索物品名称或英文 ID", 13, Quiet, false, 0);
+            if (String.IsNullOrEmpty(m.Search)) c.Text(R(X0 + 36, 140, BodyW - 70, 34), animal ? Lang.Pick("搜索动物名称或英文 ID", "Search animals by name or ID") : Lang.Pick("搜索物品名称或英文 ID", "Search items by name or ID"), 13, Quiet, false, 0);
             else
             {
                 UiRect clear = R(Right - 32, 143, 28, 28);
@@ -664,10 +675,10 @@ namespace DawnTrainer
             float gridY, dockY = animal ? 408 : 446;
             if (!animal)
             {
-                string[] categories = { "全部", "食物", "材料", "工具", "衣物", "收藏" }; float x = X0;
+                string[] categories = { Lang.Pick("全部", "All"), Lang.Pick("食物", "Food"), Lang.Pick("材料", "Mats"), Lang.Pick("工具", "Tools"), Lang.Pick("衣物", "Wear"), Lang.Pick("收藏", "Favs") }; float x = X0;
                 for (int i = 0; i < categories.Length; i++)
                 {
-                    float w = c.Measure(categories[i], 12, false) + (i == 5 ? 34 : 20); UiRect chip = R(x, 184, w, 26);
+                    float w = c.Measure(categories[i], 12, false) + (i == 5 ? 34 : Lang.Chinese ? 20 : 16); UiRect chip = R(x, 184, w, 26);
                     bool on = m.Category == i;
                     if (Choice(c, chip, "category." + i, i == 5 ? "" : categories[i], on, true, 13)) { m.Category = i; m.ResourceScroll = 0; }
                     if (i == 5)
@@ -679,16 +690,16 @@ namespace DawnTrainer
                 }
                 gridY = 220;
             }
-            else { c.Text(R(X0, 184, BodyW, 26), "全部物种 · 保留物种原有阵营", 12, Quiet, false, 0); gridY = 214; }
+            else { c.Text(R(X0, 184, BodyW, 26), Lang.Pick("全部物种 · 保留物种原有阵营", "All species · Original faction retained"), 12, Quiet, false, 0); gridY = 214; }
 
             List<UiItem> found = Filter(m, animal);
             UiRect viewport = R(X0, gridY, BodyW, dockY - 8 - gridY);
             if (found.Count == 0)
             {
                 Glyph(c, "search", X0 + BodyW / 2 - 14, viewport.Y + 26, 28, Quiet, Background);
-                c.Text(R(X0, viewport.Y + 64, BodyW, 22), "没有找到匹配项", 15, TextMain, true, 1);
-                c.Text(R(X0, viewport.Y + 90, BodyW, 18), "试试其他名称，或清空搜索与分类", 12, Muted, false, 1);
-                if (Button(c, R(X0 + (BodyW - 112) / 2, viewport.Y + 120, 112, 32), "filters.clear", "清空筛选", 0, true)) { m.Search = ""; m.Category = 0; ResetScroll(m, animal); }
+                c.Text(R(X0, viewport.Y + 64, BodyW, 22), Lang.Pick("没有找到匹配项", "No matches"), 15, TextMain, true, 1);
+                c.Text(R(X0, viewport.Y + 90, BodyW, 18), Lang.Pick("试试其他名称，或清空搜索与分类", "Try a different name or clear the filters"), 12, Muted, false, 1);
+                if (Button(c, R(X0 + (BodyW - 112) / 2, viewport.Y + 120, 112, 32), "filters.clear", Lang.Pick("清空筛选", "Clear filters"), 0, true)) { m.Search = ""; m.Category = 0; ResetScroll(m, animal); }
             }
             else
             {
@@ -718,9 +729,9 @@ namespace DawnTrainer
 
         private static string SpawnPlace(UiCanvas c, UiModel m, float width)
         {
-            if (m.Location == 1) return "生成在画面中心地面";
-            if (m.SelectionCount == 0) return "当前将使用画面中心";
-            return "生成在 " + Short(c, m.SelectionName, Math.Max(40, width - 80), 12) + " 附近";
+            if (m.Location == 1) return Lang.Pick("生成在画面中心地面", "Spawn at screen center");
+            if (m.SelectionCount == 0) return Lang.Pick("当前将使用画面中心", "Using screen center");
+            return Lang.Pick("生成在 ", "Near ") + Short(c, m.SelectionName, Math.Max(40, width - 80), 12) + Lang.Pick(" 附近", "");
         }
 
         // The selected item, its quantity and the add button stay fixed below the scrolling catalog.
@@ -733,19 +744,19 @@ namespace DawnTrainer
             float infoW = animal ? BodyW - 38 : BodyW - 38 - 126;
             if (item != null && item.Image != null) c.Image(R(X0, y + 11, 30, 30), item.Image);
             else Glyph(c, animal ? "paw" : "spawn", X0 + 3, y + 14, 24, Quiet, Background);
-            c.Text(R(X0 + 38, y + 8, infoW, 19), item == null ? "请先选择一项" : Short(c, item.Name, infoW, 14), 14, TextMain, true, 0);
+            c.Text(R(X0 + 38, y + 8, infoW, 19), item == null ? Lang.Pick("请先选择一项", "Select an item") : Short(c, item.Name, infoW, 14), 14, TextMain, true, 0);
             string note, noteColor = Quiet;
-            if (!valid) { note = "请输入 1–" + maximum + " 的整数"; noteColor = Danger; }
-            else if (m.Busy) { note = "正在添加 " + Short(c, m.TaskName, 90, 12) + " · " + m.Done + "/" + m.Total; noteColor = AccentInk; }
-            else if (m.ShowSuccess) { note = "已添加 " + Short(c, m.CompletedName, 90, 12) + " × " + m.CompletedCount; noteColor = Ok; }
-            else if (item != null && !filtered.Exists(i => i.Id == item.Id)) { note = "已选项不在当前筛选中"; noteColor = Warn; }
+            if (!valid) { note = Lang.Pick("请输入 1–", "Enter 1–") + maximum + Lang.Pick(" 的整数", ""); noteColor = Danger; }
+            else if (m.Busy) { note = Lang.Pick("正在添加 ", "Adding ") + Short(c, m.TaskName, 90, 12) + " · " + m.Done + "/" + m.Total; noteColor = AccentInk; }
+            else if (m.ShowSuccess) { note = Lang.Pick("已添加 ", "Added ") + Short(c, m.CompletedName, 90, 12) + " × " + m.CompletedCount; noteColor = Ok; }
+            else if (item != null && !filtered.Exists(i => i.Id == item.Id)) { note = Lang.Pick("已选项不在当前筛选中", "Selection outside filter"); noteColor = Warn; }
             else note = SpawnPlace(c, m, infoW);
             c.Text(R(X0 + 38, y + 28, infoW, 16), Short(c, note, infoW, 12), 12, noteColor, false, 0);
             if (m.Busy) { c.Fill(R(X0, y + 46, BodyW, 2), Raise, 1); c.Fill(R(X0, y + 46, BodyW * Math.Max(0, Math.Min(1, (float)m.Done / Math.Max(1, m.Total))), 2), Accent, 1); }
             if (!animal)
             {
                 bool favorite = item != null && m.Preferences.Favorites.Contains(item.Id);
-                if (Button(c, R(Right - 120, y + 12, 82, 28), "pack.add", "加入物资包", 0, item != null && valid, 12)) AddPackItem(m, item, quantity, true);
+                if (Button(c, R(Right - 120, y + 12, 82, 28), "pack.add", Lang.Pick("加入物资包", "Add to pack"), 0, item != null && valid, 12)) AddPackItem(m, item, quantity, true);
                 UiRect star = R(Right - 32, y + 12, 32, 28); bool hover = item != null && c.Hover(star);
                 c.Fill(star, hover ? "#38342E" : Raise, 8);
                 Glyph(c, "star", star.X + 8, star.Y + 5, 17, favorite ? Warn : item == null ? Quiet : Muted, hover ? "#38342E" : Raise);
@@ -774,16 +785,16 @@ namespace DawnTrainer
             float ly = qy + 38;
             if (animal)
             {
-                int age = Segmented(c, R(X0, ly, 153, 30), new string[] { "age.0", "age.1", "age.2" }, new string[] { "幼年", "成年", "老年" }, null, m.Age, true, 12);
+                int age = Segmented(c, R(X0, ly, 153, 30), new string[] { "age.0", "age.1", "age.2" }, new string[] { Lang.Pick("幼年", "Young"), Lang.Pick("成年", "Adult"), Lang.Pick("老年", "Old") }, null, m.Age, true, 12);
                 if (age >= 0) m.Age = age;
-                int gender = Segmented(c, R(X0 + 159, ly, 153, 30), new string[] { "gender.0", "gender.1", "gender.2" }, new string[] { "雄性", "雌性", "随机" }, null, m.Gender, true, 12);
+                int gender = Segmented(c, R(X0 + 159, ly, 153, 30), new string[] { "gender.0", "gender.1", "gender.2" }, new string[] { Lang.Pick("雄性", "Male"), Lang.Pick("雌性", "Female"), Lang.Pick("随机", "Any") }, null, m.Gender, true, 12);
                 if (gender >= 0) m.Gender = gender;
                 ly += 38;
             }
-            int location = Segmented(c, R(X0, ly, 176, 34), new string[] { "location.target", "location.center" }, new string[] { "目标附近", "画面中心" }, null, m.Location, true, 12);
+            int location = Segmented(c, R(X0, ly, 176, 34), new string[] { "location.target", "location.center" }, new string[] { Lang.Pick("目标附近", "Near target"), Lang.Pick("画面中心", "Center") }, null, m.Location, true, 12);
             if (location >= 0) m.Location = location;
-            string primary = m.Busy ? "正在添加 " + (m.Total > 0 ? Math.Round(100f * m.Done / m.Total) : 0) + "%" : item == null ? "请先选择" : !valid ? "数量无效"
-                : (animal ? "生成 " + count + " 只" : "添加 " + count + " 件");
+            string primary = m.Busy ? Lang.Pick("正在添加 ", "Adding ") + (m.Total > 0 ? Math.Round(100f * m.Done / m.Total) : 0) + "%" : item == null ? Lang.Pick("请先选择", "Select first") : !valid ? Lang.Pick("数量无效", "Invalid amount")
+                : (animal ? Lang.Pick("生成 ", "Spawn ") + count + Lang.Pick(" 只", "") : Lang.Pick("添加 ", "Add ") + count + Lang.Pick(" 件", " items"));
             string action = animal ? "spawn.animal" : "spawn.resource";
             if (Button(c, R(Right - 128, ly, 128, 34), action, primary, 1, item != null && valid && !m.Busy, 14)) m.Emit(action, "");
         }
@@ -799,8 +810,8 @@ namespace DawnTrainer
 
         private static void DrawWorld(UiCanvas c, UiModel m)
         {
-            Section(c, BodyY, "游戏速度", null, null, false);
-            SectionNote(c, BodyY, m.AutoPauseActive ? (m.Speed == 0 ? "面板暂停 · 关闭后保持暂停" : "面板暂停 · 关闭后恢复 " + FormatSpeed(m.Speed)) : m.Speed == 0 ? "已暂停" : "当前 " + FormatSpeed(m.Speed));
+            Section(c, BodyY, Lang.Pick("游戏速度", "Game speed"), null, null, false);
+            SectionNote(c, BodyY, m.AutoPauseActive ? (m.Speed == 0 ? Lang.Pick("面板暂停 · 关闭后保持暂停", "Auto-paused · Stays paused on close") : Lang.Pick("面板暂停 · 关闭后恢复 ", "Auto-paused · Resumes at ") + FormatSpeed(m.Speed)) : m.Speed == 0 ? Lang.Pick("已暂停", "Paused") : Lang.Pick("当前 ", "Now ") + FormatSpeed(m.Speed));
             float current = Math.Max(.25f, Math.Min(15, m.Speed)), track = SpeedTrack(current);
             float raw = c.SliderAction(R(X0, 120, BodyW, 28), "speed.slider", track, 0, 1);
             c.Fill(R(X0, 132, BodyW, 4), Raise, 2); c.Fill(R(X0, 132, BodyW * track, 4), Accent, 2);
@@ -809,11 +820,11 @@ namespace DawnTrainer
             float next = TrackSpeed(raw);
             if (Math.Abs(raw - track) > .0001f && next != current) m.Emit("speed", next.ToString(CultureInfo.InvariantCulture));
             c.Text(R(X0, 150, 50, 16), "0.25×", 12, Quiet, false, 0);
-            c.Text(R(X0 + 50, 150, BodyW - 100, 16), "拖动可选 1–15 之间任意整数倍", 12, Quiet, false, 1);
+            c.Text(R(X0 + 50, 150, BodyW - 100, 16), Lang.Pick("拖动可选 1–15 之间任意整数倍", "Drag to set speed from 1× to 15×"), 12, Quiet, false, 1);
             c.Text(R(Right - 50, 150, 50, 16), "15×", 12, Quiet, false, 2);
 
-            Section(c, 180, "天气", null, null, false); SectionNote(c, 180, "逐渐过渡，之后仍会自然变化");
-            string[] names = { "晴朗", "降雨", "降雪", "雷暴", "暴风雪" }; string[] icons = { "sun", "rain", "snow", "storm", "blizzard" };
+            Section(c, 180, Lang.Pick("天气", "Weather"), null, null, false); SectionNote(c, 180, Lang.Pick("逐渐过渡，之后仍会自然变化", "Changes gradually, then naturally"));
+            string[] names = { Lang.Pick("晴朗", "Clear"), Lang.Pick("降雨", "Rain"), Lang.Pick("降雪", "Snow"), Lang.Pick("雷暴", "Storm"), Lang.Pick("暴风雪", "Blizzard") }; string[] icons = { "sun", "rain", "snow", "storm", "blizzard" };
             float tw = (BodyW - 24) / 5f;
             for (int i = 0; i < 5; i++)
             {
@@ -825,36 +836,36 @@ namespace DawnTrainer
             }
             DrawVisitors(c, m, 282);
 
-            Section(c, 420, "面板", null, null, false);
+            Section(c, 420, Lang.Pick("面板", "Panel"), null, null, false);
             UiRect row = R(X0, 438, BodyW, 52);
             c.Fill(R(X0, 448, 32, 32), Surface, 9); Glyph(c, "clock", X0 + 7, 455, 18, Muted, Surface);
-            c.Text(R(X0 + 42, 446, BodyW - 96, 19), "打开面板时暂停", 14, TextMain, false, 0);
-            c.Text(R(X0 + 42, 466, BodyW - 96, 16), m.AutoPauseActive ? "当前由面板持有暂停，关闭后恢复" : "关闭后恢复原倍率，原本暂停的不继续", 12, m.AutoPauseActive ? AccentInk : Quiet, false, 0);
+            c.Text(R(X0 + 42, 446, BodyW - 96, 19), Lang.Pick("打开面板时暂停", "Pause on open"), 14, TextMain, false, 0);
+            c.Text(R(X0 + 42, 466, BodyW - 96, 16), m.AutoPauseActive ? Lang.Pick("当前由面板持有暂停，关闭后恢复", "Close the panel to resume") : Lang.Pick("关闭后恢复原倍率，原本暂停的不继续", "Restores prior speed or pause"), 12, m.AutoPauseActive ? AccentInk : Quiet, false, 0);
             m.Preferences.AutoPause = Switch(c, R(Right - 36, 454, 36, 20), "prefs.autopause", m.Preferences.AutoPause, row);
         }
 
         // ---------- 使用说明 ----------
         private static void DrawHelp(UiCanvas c, UiModel m)
         {
-            Section(c, BodyY, "键盘操作", null, null, false);
+            Section(c, BodyY, Lang.Pick("键盘操作", "Keyboard"), null, null, false);
             string[] keys = { "F11", "Shift+F11", KeyName(m.Preferences.Keys[0]), KeyName(m.Preferences.Keys[1]), KeyName(m.Preferences.Keys[2]) };
-            string[] labels = { "展开或收起面板，隐藏时直接打开", "显示或隐藏修改器", "快速完成建造 · 在设置页启用", "杀死选中单位 · 在设置页启用", "重复添加资源 · 在设置页启用" };
+            string[] labels = { Lang.Pick("展开或收起面板，隐藏时直接打开", "Expand, collapse or reopen"), Lang.Pick("显示或隐藏修改器", "Show / hide trainer"), Lang.Pick("快速完成建造 · 在设置页启用", "Finish building · See Settings"), Lang.Pick("杀死选中单位 · 在设置页启用", "Kill selection · See Settings"), Lang.Pick("重复添加资源 · 在设置页启用", "Repeat drop · See Settings") };
             for (int i = 0; i < 5; i++) { float y = 118 + i * 32; Key(c, R(X0, y + 4, 70, 22), Short(c, keys[i], 66, 12)); c.Text(R(X0 + 82, y, BodyW - 82, 30), labels[i], 13, TextMain, false, 0); }
-            Section(c, 288, "添加资源", null, null, false);
-            string[] steps = { "搜索名称或英文 ID，点击物品卡片", "填写数量，选择生成位置", "点击添加，再由村民搬运入库" };
+            Section(c, 288, Lang.Pick("添加资源", "Add resources"), null, null, false);
+            string[] steps = { Lang.Pick("搜索名称或英文 ID，点击物品卡片", "Search by name or ID and pick an item"), Lang.Pick("填写数量，选择生成位置", "Set quantity and drop location"), Lang.Pick("点击添加，再由村民搬运入库", "Click Add. Villagers haul items to storage.") };
             for (int i = 0; i < 3; i++)
             {
                 float y = 308 + i * 28;
                 c.Fill(R(X0, y + 4, 20, 20), SelFillBg, 10); c.Text(R(X0, y + 4, 20, 20), (i + 1).ToString(), 11, AccentInk, true, 1);
                 c.Text(R(X0 + 30, y, BodyW - 30, 28), steps[i], 13, TextMain, false, 0);
             }
-            Section(c, 404, "使用提示", null, null, false);
+            Section(c, 404, Lang.Pick("使用提示", "Tips"), null, null, false);
             string[] tips = {
-                "开关每次启动默认关闭，人物保护只作用于玩家",
-                "面板打开时，可直接点选面板外的地图目标",
-                "添加物品、知识、建造与死亡结果随存档保存",
-                "健康锁不拦截寿命结束、雷击等直接死亡",
-                "拖动标题栏可让面板浮动，在设置页重新停靠"
+                Lang.Pick("开关每次启动默认关闭，人物保护只作用于玩家", "Starts off. Locks affect your units only."),
+                Lang.Pick("面板打开时，可直接点选面板外的地图目标", "Click outside the panel to select targets."),
+                Lang.Pick("添加物品、知识、建造与死亡结果随存档保存", "Items, knowledge, builds and deaths persist."),
+                Lang.Pick("健康锁不拦截寿命结束、雷击等直接死亡", "Health locks cannot stop old age or lightning."),
+                Lang.Pick("拖动标题栏可让面板浮动，在设置页重新停靠", "Drag the title bar. Dock again in Settings.")
             };
             for (int i = 0; i < tips.Length; i++)
             {

@@ -22,6 +22,9 @@ namespace DawnTrainer
             uiCanvas = new UnityCanvas(skin, textures);
             uiCanvas.TraceEvents = isolatedTestSession;
             ui = new UiModel { Version = Version, GameVersion = Definitions.VersionNumber.ToString(), Action = OnUiAction, Locks = Locks, Preferences = preferences };
+#if WORKSHOP
+            ui.Version = WorkshopVersion();
+#endif
         }
 
         private UiItem CreateUiItem(EntityType type)
@@ -35,7 +38,7 @@ namespace DawnTrainer
                 if (type.hasAnyFlag(EntityFlags.Tool)) mask |= 4;
                 if (type.hasAnyFlag(EntityFlags.Clothing)) mask |= 8;
             }
-            return new UiItem { Id = type.getId(), Name = type.getName(), Image = type.getIcon(), Categories = mask };
+            return new UiItem { Id = type.getId(), Name = CatalogName(type), Image = type.getIcon(), Categories = mask };
         }
 
         private void UpdateUiModel()
@@ -58,7 +61,7 @@ namespace DawnTrainer
             if (selectedResource != null) SafeModel("spawn.resource", delegate { ui.SelectedResource = selectedResource.getId(); });
             if (selectedAnimal != null) SafeModel("spawn.animal", delegate { ui.SelectedAnimal = selectedAnimal.getId(); });
             ui.ResourceScroll = resourceScroll.y; ui.AnimalScroll = animalScroll.y;
-            ui.Status = statusUntil > Time.realtimeSinceStartup ? status : ready ? "准备就绪，修改仅作用于当前地图" : "修改器已加载，等待进入地图";
+            ui.Status = statusUntil > Time.realtimeSinceStartup ? status : ready ? Lang.Pick("准备就绪，修改仅作用于当前地图", "Ready · Current map only") : Lang.Pick("修改器已加载，等待进入地图", "Trainer loaded. Waiting for map.");
             ui.StatusError = uiStatusError && statusUntil > Time.realtimeSinceStartup;
             ui.Busy = jobs.Count > 0; ui.Done = ui.Total = 0; ui.TaskName = "";
             ui.CompletedName = lastSpawnName; ui.CompletedCount = lastSpawnCount;
@@ -68,7 +71,7 @@ namespace DawnTrainer
             if (terrainIssue != null)
             {
                 ClearTerrainPlacement(); ui.Deposits.Clear(); ui.TerrainPicking = ui.TerrainPointSet = false;
-                ui.TerrainIssue = "本项暂不可用：" + terrainIssue;
+                ui.TerrainIssue = Lang.Pick("本项暂不可用：", "Unavailable: ") + terrainIssue;
             }
             ui.SelectionCount = ui.BuildTargets = ui.KillTargets = 0; ui.SelectionName = ""; ui.KillVillagers = null; selectionSignature = "";
             if (ready)
@@ -96,7 +99,7 @@ namespace DawnTrainer
         private void UpdateKnowledgeRead() { ui.Knowledge = TransientSingleton<KnowledgeManager>.CurrentInstance.getKnowledgeAmount(); }
         private void UpdateWeatherRead() { ui.Weather = (int)TransientSingleton<TerrainManager>.CurrentInstance.getWeather(); }
         private void ChangeWeather(int index)
-        { TransientSingleton<SeasonManager>.CurrentInstance.setWeather((Weather)index); Notify("天气已切换为" + new string[] { "晴朗", "降雨", "降雪", "雷暴", "暴风雪" }[index]); }
+        { TransientSingleton<SeasonManager>.CurrentInstance.setWeather((Weather)index); Notify(Lang.Pick("天气已切换为", "Weather: ") + new string[] { Lang.Pick("晴朗", "Clear"), Lang.Pick("降雨", "Rain"), Lang.Pick("降雪", "Snow"), Lang.Pick("雷暴", "Storm"), Lang.Pick("暴风雪", "Blizzard") }[index]); }
 
         private void ApplyUiModel()
         {
@@ -132,7 +135,7 @@ namespace DawnTrainer
             else if (action == "kill") Enqueue(delegate { KillSelected(); });
             else if (action == "spawn.resource") Enqueue(QueueResource);
             else if (action == "spawn.animal") Enqueue(QueueAnimal);
-            else if (action == "terrain.pick") Enqueue(delegate { pickingTerrain = !pickingTerrain; GUI.FocusControl(null); Notify(pickingTerrain ? "点击地图空地选择位置；右键或 Esc 取消" : "已取消位置选择"); });
+            else if (action == "terrain.pick") Enqueue(delegate { pickingTerrain = !pickingTerrain; GUI.FocusControl(null); Notify(pickingTerrain ? Lang.Pick("点击地图空地选择位置；右键或 Esc 取消", "Pick open ground. Right-click or Esc cancels.") : Lang.Pick("已取消位置选择", "Location picking cancelled")); });
             else if (action == "terrain.add") Enqueue(AddTerrainDeposit);
             else if (action == "weather")
             {

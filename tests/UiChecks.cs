@@ -154,6 +154,60 @@ internal static class UiChecks
         PackQuantityChecks(Model(catalog)); MultiplierUiChecks(Model(catalog));
         TerrainUiChecks(Model(catalog));
         CompatibilityUiChecks(Model(catalog));
+        LanguageChecks(catalog);
+    }
+
+    private static void LanguageChecks(string catalog)
+    {
+        Check(TrainerPreferences.Deserialize("Version=1\n").Language == "auto" &&
+              TrainerPreferences.Deserialize("Version=1\nLanguage=unknown\n").Language == "auto", "legacy and unknown modes follow game");
+        Check(new[] { "cn", "zh_CN", "zh-Hant", "schinese", "Chinese", "繁體中文" }.All(x => Lang.Resolve("auto", x, "en-US")) &&
+              !Lang.Resolve("auto", "en", "zh-CN") && !Lang.Resolve("auto", "fr", "zh-CN"), "game language takes priority over Windows");
+        Check(Lang.Resolve("auto", null, "zh-TW") && !Lang.Resolve("auto", "", "en-US") &&
+              Lang.Resolve("zh", "en", "en-US") && !Lang.Resolve("en", "cn", "zh-CN"), "unavailable game setting and manual overrides");
+        UiModel model = Model(catalog);
+        model.Page = TrainerView.PageSettings;
+        model.Preferences.Packs[1].Name = "自定义";
+        model.Action = (key, mode) => { if (key == "prefs.language") Lang.Chinese = Lang.Resolve(mode, "en", "zh-CN"); };
+        try
+        {
+            foreach (string mode in new[] { "en", "zh", "auto" })
+            {
+                using (CheckCanvas c = Render(model, "language." + mode)) { }
+                var saved = TrainerPreferences.Deserialize(model.Preferences.Serialize());
+                using (CheckCanvas c = Render(model))
+                    Check(saved.Language == mode && saved.Packs[1].Name == "自定义" &&
+                        c.Texts.Any(x => x.Text == (mode == "zh" ? "界面语言" : "Language")) &&
+                        c.Texts.Any(x => x.Text == "English") && c.Texts.Any(x => x.Text == "简体中文"),
+                        "language button, immediate redraw, preference round trip and custom pack: " + mode);
+            }
+            Check(Lang.Catalog("raw_meat", "肉", "cn") == "Raw Meat" && Lang.Catalog("othermod", "Mod item", "cn") == "Mod item",
+                "manual English catalog and unknown mod fallback");
+            foreach (var state in PreviewStates(catalog))
+            {
+                EnglishFixture(state.Value);
+                using (CheckCanvas c = Render(state.Value))
+                {
+                    var untranslated = c.Texts.Where(t => t.Text != "简体中文" && t.Text.Any(ch => ch >= '一' && ch <= '龥')).ToList();
+                    Check(untranslated.Count == 0 && InWindow(c,state.Value) && !Overlaps(c.Hits),
+                        "English text and controls " + state.Key + " " + String.Join(",",untranslated.Select(t=>t.Text)));
+                }
+            }
+            Lang.Chinese = true;
+            Check(Lang.Catalog("raw_meat", "Raw Meat", "en") == "生肉", "manual Chinese catalog on English game");
+        }
+        finally { Lang.Chinese = true; }
+    }
+
+    internal static void EnglishFixture(UiModel m)
+    {
+        m.Status = m.Ready ? "Ready · Current map only" : "Waiting for map";
+        m.TerrainPosition = "Location: 1024, 1168";
+        m.CompletedName = m.TaskName = "Berries";
+        if (!String.IsNullOrEmpty(m.KillVillagers)) m.KillVillagers = "Vorghok + 1";
+        if (m.Search != "") m.Search = "missing item";
+        foreach (var item in m.Resources.Concat(m.Animals).Concat(m.Deposits))
+            item.Name = Lang.Catalog(item.Id, "Test", "cn");
     }
 
     private static bool InWindow(CheckCanvas c, UiModel m)
@@ -200,7 +254,7 @@ internal static class UiChecks
         }
         model.Preferences.Collapsed = false;
         model.Page = TrainerView.PageSettings;
-        using (CheckCanvas c = Render(model)) Check(c.Texts.Any(t => t.Text.Contains("Dawn of Man 1.8.3")) && !c.Texts.Any(t => t.Text.Contains("1.8.4")) && c.Texts.Any(t => t.Text.Contains("v2.2.1")), "settings show the supplied game version and the trainer version");
+        using (CheckCanvas c = Render(model)) Check(c.Texts.Any(t => t.Text.Contains("Dawn of Man 1.8.3")) && !c.Texts.Any(t => t.Text.Contains("1.8.4")) && c.Texts.Any(t => t.Text.Contains("v2.3.0")), "settings show the supplied game version and the trainer version");
         model.Page = TrainerView.PageHelp;
         using (CheckCanvas c = Render(model))
         {
@@ -553,8 +607,8 @@ internal static class UiChecks
 
     private static void MultiplierUiChecks(UiModel model)
     {
-        Check(model.Version == "2.2.1" && model.StorageMultiplier == 1 && model.BuildMultiplier == 1 && model.CarryMultiplier == 1 && model.TransportMultiplier == 1 &&
-            model.CraftMultiplier == 1 && model.DryMultiplier == 1 && model.GatherMultiplier == 1 && model.FarmMultiplier == 1 && model.EfficiencyTab == 0, "eight integer multipliers start at 1x on the speed tab in version 2.2.1");
+        Check(model.Version == "2.3.0" && model.StorageMultiplier == 1 && model.BuildMultiplier == 1 && model.CarryMultiplier == 1 && model.TransportMultiplier == 1 &&
+            model.CraftMultiplier == 1 && model.DryMultiplier == 1 && model.GatherMultiplier == 1 && model.FarmMultiplier == 1 && model.EfficiencyTab == 0, "eight integer multipliers start at 1x on the speed tab in version 2.3.0");
         model.Page = TrainerView.PageEfficiency;
         // Speed tab first (index 0-4), then capacity tab (5-7).
         string[] keys = { "build", "craft", "dry", "gather", "farm", "storage", "carry", "transport" }; int[] maximums = { 20, 20, 20, 20, 20, 10, 10, 10 };

@@ -1,0 +1,24 @@
+Dawn of Man Trainer v2.3.0
+
+Installation
+Back up your saves and exit the game. Use either the standalone trainer or the Workshop edition. Never install both at once.
+Extract the package, open the installer and select the folder containing DawnOfMan.exe and DawnOfMan_Data. Steam users can find it under Manage → Browse local files. Choose Install / Update and read any warnings before starting the game.
+After a game update, run Install / Update again with the game closed. Verify checks files without changing them. Uninstall restores the original game files and keeps the backup.
+
+Language
+Setup follows your Windows display language. In a map, press F11 and open Settings → Language. Auto follows the game. Chinese languages use Simplified Chinese and other languages use English. Choose 简体中文 or English to override. The choice is saved for both editions. Reset defaults restores Auto.
+
+Controls
+F11 expands or collapses the panel. Shift+F11 shows or hides it. Drag the title bar to float the panel or dock it again under Settings. Click outside the panel to select targets on the map.
+Action hotkeys start disabled. Enable them in Settings, hide the panel and use Insert to finish buildings, Delete to kill selected units or F10 to repeat a resource drop. Press again to confirm when villagers are included. Click a key to rebind it. Esc cancels rebinding.
+
+Pages
+Home locks villager vitals, optionally includes livestock, adds knowledge and lists active changes. Confirm All off within four seconds to reset active changes. Stop any ongoing drop first.
+Select heals units, tames eligible young animals and handles building materials, repairs and construction. Killing is permanent once saved. Health locks cannot prevent all causes of death.
+Spawn finds items and animals by name or ID. Choose an amount and a location. Villagers still need to carry items into storage. Packs combine multiple resources. For deposits, select a type, pick open ground and click Add deposit. Right-click or press Esc to cancel placement.
+World controls speed, weather, visitors and pause on open. Rates changes work speeds and capacities. Lowering capacity keeps excess stock.
+Settings saves favorites, supply packs, quantities, keys and panel preferences. Locks, action toggles and multipliers are not kept between launches.
+
+Save safety
+Added items, knowledge, construction, deaths and ore deposits persist in saves. Turning changes off does not undo them. Keep a separate backup before experimenting.
+Saves with added deposits require a compatible trainer to reconstruct them. If the trainer is disabled, uninstalled or cannot restore deposits, do not overwrite these saves. A warning about placement alone does not disable restoration. See View log for compatibility details.

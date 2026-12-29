@@ -69,6 +69,30 @@ internal sealed class PreviewCanvas : CheckCanvas
     protected override void PopClip() { graphics.Restore(states.Pop()); }
     internal override float Measure(string text, int size, bool bold)
     { using (StringFormat format = new StringFormat(StringFormat.GenericTypographic)) return graphics.MeasureString(text ?? "", FontOf(size, bold), Int32.MaxValue, format).Width; }
+    internal static void SaveLanguagePreview(string path)
+    {
+        bool previous = Lang.Chinese;
+        try
+        {
+            using (Bitmap picture = new Bitmap(860, 660))
+            using (Graphics g = Graphics.FromImage(picture))
+            {
+                g.Clear(Color.FromArgb(48, 44, 40));
+                for (int i = 0; i < 2; i++)
+                {
+                    Lang.Chinese = i == 0;
+                    var model = new UiModel { Page = TrainerView.PageSettings, Ready = true, GameVersion = "1.8.4",
+                        Version = Lang.Pick("2.3.0 · 工坊 W5", "2.3.0 · Workshop W5"),
+                        Status = Lang.Pick("准备就绪，修改仅作用于当前地图", "Ready · Current map only") };
+                    model.Preferences.Language = i == 0 ? "auto" : "en";
+                    using (var c = (PreviewCanvas)UiChecks.Render(model))
+                        g.DrawImageUnscaled(c.bitmap, 20 + i * 420, 20);
+                }
+                picture.Save(path, System.Drawing.Imaging.ImageFormat.Jpeg);
+            }
+        }
+        finally { Lang.Chinese = previous; }
+    }
     internal void Save(string path) { bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png); }
     // The drawer as it docks on a screen of the given resolution, at its automatic interface size.
     internal void SaveDocked(string path, int width, int height, bool collapsed)
@@ -91,17 +115,26 @@ internal static class UiPreview
         UiChecks.Create = (w, h) => new PreviewCanvas(w, h);
         try
         {
+            if (args.Length == 2 && args[0] == "--languages")
+            {
+                PreviewCanvas.SaveLanguagePreview(args[1]);
+                return 0;
+            }
             string catalog = args.Length == 0 ? "--fixtures" : args[0];
             UiChecks.Run(catalog);
             if (args.Length < 2) return UiChecks.Result("System.Drawing");
             string output = Path.GetFullPath(args[1]); Directory.CreateDirectory(output);
+            Lang.Chinese = args.Length < 3 || args[2] != "en";
             foreach (KeyValuePair<string, UiModel> state in UiChecks.PreviewStates(catalog))
+            {
+                if (!Lang.Chinese) UiChecks.EnglishFixture(state.Value);
                 using (PreviewCanvas c = (PreviewCanvas)UiChecks.Render(state.Value))
                 {
                     c.Save(Path.Combine(output, state.Key + ".png"));
                     if (state.Key.StartsWith("04-", StringComparison.Ordinal))
                     { c.SaveDocked(Path.Combine(output, "18-停靠-1280x720.png"), 1280, 720, false); c.SaveDocked(Path.Combine(output, "19-停靠-2560x1440.png"), 2560, 1440, false); }
                 }
+            }
         }
         catch (Exception ex) { UiChecks.Check(false, "unexpected error: " + ex); }
         return UiChecks.Result("System.Drawing");
